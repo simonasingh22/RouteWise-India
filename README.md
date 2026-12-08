@@ -1,4 +1,4 @@
-# 🚌 Bus Booking System
+# 🚌 RouteWise India
 
 A production-ready, full-stack Bus Booking Management System built on the MERN stack (MongoDB, Express, React, Node.js) with JavaScript only.
 
