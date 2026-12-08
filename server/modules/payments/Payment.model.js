@@ -92,7 +92,6 @@ const paymentSchema = new mongoose.Schema(
 );
 
 // ─── Indexes ─────────────────────────────────────────────────────
-paymentSchema.index({ bookingId: 1 });
 paymentSchema.index(
   { userId: 1, idempotencyKey: 1 },
   {

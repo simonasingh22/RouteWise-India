@@ -85,8 +85,6 @@ const operatorSchema = new mongoose.Schema(
 );
 
 // ─── Indexes ─────────────────────────────────────────────────────
-operatorSchema.index({ name: 1 });
-operatorSchema.index({ licenseNumber: 1 });
 operatorSchema.index({ isActive: 1 });
 
 module.exports = mongoose.model('Operator', operatorSchema);

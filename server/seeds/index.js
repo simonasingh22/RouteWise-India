@@ -12,6 +12,7 @@ const {
   Payment,
   AuditLog,
 } = require('../models');
+const { formatLocalCalendarDate, parseCalendarDateUTC } = require('../utils/dateTime');
 
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://localhost:27017/busbooking';
 
@@ -78,12 +79,12 @@ async function upsertDocument(Model, filter, data) {
 }
 
 function dateOnly(date) {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  return parseCalendarDateUTC(formatLocalCalendarDate(date));
 }
 
 function addDays(date, days) {
-  const result = new Date(date);
-  result.setDate(result.getDate() + days);
+  const result = new Date(date.getTime());
+  result.setUTCDate(result.getUTCDate() + days);
   return result;
 }
 
@@ -211,8 +212,9 @@ async function seed() {
   }
   console.log(`Routes ready: ${routes.length}`);
 
-  const tomorrow = dateOnly(addDays(new Date(), 1));
-  const dayAfterTomorrow = dateOnly(addDays(new Date(), 2));
+  const todayUTC = dateOnly(new Date());
+  const tomorrow = addDays(todayUTC, 1);
+  const dayAfterTomorrow = addDays(todayUTC, 2);
   const tripData = [
     {
       tripCode: `TRIP-${tomorrow.toISOString().slice(0, 10).replace(/-/g, '')}-BLR-HYD`,
@@ -260,13 +262,13 @@ async function seed() {
   console.log('Seat inventories ready without duplicates');
 
   const demoTrip = trips[0];
-  const demoSeat = await Seat.findOne({ tripId: demoTrip._id, seatNumber: 'A1' });
-  if (!demoSeat) throw new Error('Demo seat A1 was not generated');
+  const demoSeat = await Seat.findOne({ tripId: demoTrip._id, seatNumber: 'A2' });
+  if (!demoSeat) throw new Error('Demo seat A2 was not generated');
   let demoBooking = await Booking.findOne({ idempotencyKey: 'seed-demo-booking-v1' });
   if (!demoBooking) {
     demoBooking = await Booking.create({
       userId: users[2]._id, tripId: demoTrip._id, operatorId: operators[0]._id, busId: buses[0]._id, routeId: routes[0]._id,
-      passengers: [{ seatNumber: 'A1', deck: demoSeat.deck, seatType: demoSeat.seatType, name: 'John Doe', age: 28, gender: 'male', fare: 799 }],
+      passengers: [{ seatNumber: 'A2', deck: demoSeat.deck, seatType: demoSeat.seatType, name: 'John Doe', age: 28, gender: 'male', fare: 799 }],
       totalSeats: 1, totalBaseFare: 799, gstAmount: 40, discountAmount: 0, totalAmount: 839,
       boardingPoint: demoTrip.boardingPoints[0], droppingPoint: demoTrip.droppingPoints[1],
       contactDetails: { email: users[2].email, phone: users[2].phone },
@@ -293,7 +295,7 @@ async function seed() {
   }
   await AuditLog.findOneAndUpdate(
     { entityType: 'Booking', entityId: demoBooking._id.toString(), action: 'BOOKING_CONFIRM' },
-    { $setOnInsert: { userId: users[2]._id, userName: users[2].name, userRole: users[2].role, details: { pnr: demoBooking.pnr, seats: ['A1'], amount: 839 } } },
+    { $setOnInsert: { userId: users[2]._id, userName: users[2].name, userRole: users[2].role, details: { pnr: demoBooking.pnr, seats: ['A2'], amount: 839 } } },
     { upsert: true, setDefaultsOnInsert: true },
   );
 

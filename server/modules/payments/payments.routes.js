@@ -1,6 +1,7 @@
-﻿const express = require('express');
+const express = require('express');
 const router = express.Router();
 const {
+  getPaymentConfig,
   createOrder,
   verifyPayment,
   getPaymentById,
@@ -18,6 +19,20 @@ const { paymentLimiter } = require('../../middleware/sensitiveRateLimit');
 
 router.use(protect);
 router.use(requireOperatorCompany);
+
+/**
+ * @swagger
+ * /payments/config:
+ *   get:
+ *     summary: Retrieve enabled payment gateway capabilities
+ *     tags: [Payments]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Gateway capability flags
+ */
+router.get('/config', getPaymentConfig);
 
 /**
  * @swagger

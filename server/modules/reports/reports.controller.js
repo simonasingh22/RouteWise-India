@@ -1,9 +1,7 @@
+const mongoose = require('mongoose');
 const Trip = require('../trips/Trip.model');
 const Booking = require('../bookings/Booking.model');
 const Bus = require('../buses/Bus.model');
-const Operator = require('../operators/Operator.model');
-const Route = require('../routes/Route.model');
-const Seat = require('../seats/Seat.model');
 const Payment = require('../payments/Payment.model');
 const { AppError, asyncHandler, sendSuccess } = require('../../utils/helpers');
 const {
@@ -23,7 +21,9 @@ const isSettledBooking = (booking) =>
 
 const calculateFinancials = (bookings, payments = []) => {
   const paymentByBookingId = new Map(
-    payments.map((payment) => [payment.bookingId.toString(), payment])
+    payments
+      .filter((payment) => payment.bookingId)
+      .map((payment) => [payment.bookingId.toString(), payment])
   );
   const grossCustomerSales = bookings.reduce((sum, booking) => sum + (booking.totalAmount || 0), 0);
   const baseFareRevenue = bookings.reduce((sum, booking) => sum + (booking.totalBaseFare || 0), 0);
@@ -43,30 +43,49 @@ const calculateFinancials = (bookings, payments = []) => {
   };
 };
 
+/**
+ * Fetch confirmed+paid bookings that are backed by a captured payment,
+ * scoped cleanly without scanning the entire Payment collection.
+ */
 const getSettledBookings = async (filter = {}) => {
-  const payments = await Payment.find({ status: 'captured' });
-  const paymentBookingIds = payments.map((payment) => payment.bookingId);
-  const bookings = await Booking.find({
-    $and: [settledBookingFilter, filter, { _id: { $in: paymentBookingIds } }],
+  const candidateQuery = Object.keys(filter).length
+    ? { $and: [settledBookingFilter, filter] }
+    : settledBookingFilter;
+
+  const candidateBookings = await Booking.find(candidateQuery);
+  if (!candidateBookings.length) {
+    return { bookings: [], payments: [] };
+  }
+
+  const candidateIds = candidateBookings.map((booking) => booking._id);
+  const capturedPayments = await Payment.find({
+    bookingId: { $in: candidateIds },
+    status: 'captured',
   });
-  const settledBookings = bookings.filter(isSettledBooking);
-  const bookingIds = new Set(settledBookings.map((booking) => booking._id.toString()));
+  const capturedBookingIds = new Set(capturedPayments.map((payment) => payment.bookingId.toString()));
+  const settledBookings = candidateBookings.filter(
+    (booking) => isSettledBooking(booking) && capturedBookingIds.has(booking._id.toString())
+  );
+
   return {
     bookings: settledBookings,
-    payments: await Payment.find({ bookingId: { $in: [...bookingIds] } }),
+    payments: capturedPayments.filter((payment) =>
+      settledBookings.some((b) => b._id.toString() === payment.bookingId.toString())
+    ),
   };
 };
 
-const getProcessedRefunds = async (filter = {}) => {
-  const refundPayments = await Payment.find({
-    'refund.status': 'processed',
+const getScopedCapturedAndRefundedPayments = async (filter = {}) => {
+  const bookingQuery = Object.keys(filter).length
+    ? { $and: [{ bookingStatus: { $in: ['confirmed', 'cancelled', 'failed'] } }, filter] }
+    : { bookingStatus: { $in: ['confirmed', 'cancelled', 'failed'] } };
+  const scopedBookings = await Booking.find(bookingQuery).select('_id');
+  if (!scopedBookings.length) return [];
+  const bookingIds = scopedBookings.map((b) => b._id);
+  return Payment.find({
+    bookingId: { $in: bookingIds },
+    status: { $in: ['captured', 'refunded'] },
   });
-  if (!Object.keys(filter).length) return refundPayments;
-
-  const bookingIds = refundPayments.map((payment) => payment.bookingId);
-  const bookings = await Booking.find({ $and: [{ _id: { $in: bookingIds } }, filter] }).select('_id');
-  const allowedBookingIds = new Set(bookings.map((booking) => booking._id.toString()));
-  return refundPayments.filter((payment) => allowedBookingIds.has(payment.bookingId.toString()));
 };
 
 /**
@@ -85,20 +104,24 @@ const getDashboardStats = asyncHandler(async (req, res) => {
     operatorPairs = await getOperatorTripPairs(req.operatorCompanyId);
   }
 
-  // 1. Confirmed Bookings & Revenue
   const bookingFilter = req.user.role === 'operator'
     ? getOperatorBookingFilter(operatorPairs)
     : {};
-  const { bookings: confirmedBookings, payments } = await getSettledBookings(bookingFilter);
-  const financials = calculateFinancials(confirmedBookings, payments);
-  const processedRefunds = await getProcessedRefunds(
-    req.user.role === 'operator' ? bookingFilter : {}
-  );
-  financials.processedRefunds = processedRefunds.reduce(
-    (sum, payment) => sum + (payment.refund.amount || 0),
+
+  const [{ bookings: confirmedBookings, payments: confirmedPayments }, scopedPayments] = await Promise.all([
+    getSettledBookings(bookingFilter),
+    getScopedCapturedAndRefundedPayments(bookingFilter),
+  ]);
+
+  const financials = calculateFinancials(confirmedBookings, confirmedPayments);
+  const totalCapturedReceipts = scopedPayments.reduce((sum, p) => sum + (p.amount || 0), 0);
+  const processedRefundsTotal = scopedPayments.reduce(
+    (sum, payment) => sum + (payment.refund?.status === 'processed' ? payment.refund.amount || 0 : 0),
     0
   );
-  financials.netSettledReceipts = financials.grossCustomerSales - financials.processedRefunds;
+  financials.processedRefunds = processedRefundsTotal;
+  financials.netSettledReceipts = totalCapturedReceipts - processedRefundsTotal;
+
   const totalBookings = confirmedBookings.length;
 
   // 2. Active Trips & Occupancy
@@ -170,6 +193,9 @@ const getDashboardStats = asyncHandler(async (req, res) => {
  */
 const getTripManifest = asyncHandler(async (req, res, next) => {
   const { tripId } = req.params;
+  if (!mongoose.isValidObjectId(tripId)) {
+    return next(new AppError('Invalid trip identifier.', 400));
+  }
 
   const trip = await Trip.findById(tripId)
     .populate('busId')
@@ -264,12 +290,15 @@ const getTripManifest = asyncHandler(async (req, res, next) => {
  * @route   GET /api/reports/occupancy-summary
  * @access  Private (Admin or Operator)
  */
-const getOccupancySummary = asyncHandler(async (req, res) => {
+const getOccupancySummary = asyncHandler(async (req, res, next) => {
   const query = { status: { $in: ['scheduled', 'boarding', 'in-transit', 'completed'] } };
 
   if (req.user.role === 'operator') {
     query.operatorId = req.operatorCompanyId;
   } else if (req.query.operatorId) {
+    if (!mongoose.isValidObjectId(req.query.operatorId)) {
+      return next(new AppError('operatorId must be a valid identifier.', 400));
+    }
     query.operatorId = req.query.operatorId;
   }
 
@@ -284,52 +313,82 @@ const getOccupancySummary = asyncHandler(async (req, res) => {
     trips = await filterOwnedTrips(req.operatorCompanyId, trips);
   }
 
-  const reportItems = await Promise.all(
-    trips.map(async (trip) => {
-      const tripBookingFilter = req.user.role === 'operator'
-        ? getOperatorBookingFilter([{
-          tripId: trip._id,
-          busId: trip.busId?._id || trip.busId,
-          operatorId: req.operatorCompanyId,
-        }])
-        : {};
-      const { bookings: confirmedBookings, payments } = await getSettledBookings({
-        ...tripBookingFilter,
-        tripId: trip._id,
-      });
+  const tripIds = trips.map((t) => t._id);
+  const scopePairs = req.user.role === 'operator'
+    ? trips.map((t) => ({
+      tripId: t._id,
+      busId: t.busId?._id || t.busId,
+      operatorId: req.operatorCompanyId,
+    }))
+    : null;
+  const bookingBaseFilter = {
+    tripId: { $in: tripIds },
+    bookingStatus: { $in: ['confirmed', 'cancelled', 'failed'] },
+    ...(scopePairs ? getOperatorBookingFilter(scopePairs) : {}),
+  };
 
-      let totalPassengers = 0;
-      confirmedBookings.forEach((b) => {
-        totalPassengers += b.passengers.length;
-      });
-      const financials = calculateFinancials(confirmedBookings, payments);
-
-      const totalSeats = trip.busId?.totalSeats || trip.totalSeats;
-      const occupancyRate =
-        totalSeats > 0 ? Math.round((totalPassengers / totalSeats) * 100) : 0;
-
-      return {
-        tripId: trip._id,
-        tripCode: trip.tripCode,
-        operatorName: trip.operatorId?.name,
-        route: `${trip.routeId?.sourceCity} → ${trip.routeId?.destinationCity}`,
-        travelDate: trip.departureDate,
-        departureTime: trip.departureTime,
-        busNumber: trip.busId?.busNumber,
-        status: trip.status,
-        totalSeats,
-        bookedSeats: totalPassengers,
-        availableSeats: Math.max(0, totalSeats - totalPassengers),
-        occupancyRate,
-        revenue: financials.grossCustomerSales,
-        grossCustomerSales: financials.grossCustomerSales,
-        baseFareRevenue: financials.baseFareRevenue,
-        gstCollected: financials.gstCollected,
-        processedRefunds: financials.processedRefunds,
-        netSettledReceipts: financials.netSettledReceipts,
-      };
+  const allScopedBookings = tripIds.length ? await Booking.find(bookingBaseFilter) : [];
+  const allBookingIds = allScopedBookings.map((b) => b._id);
+  const allScopedPayments = allBookingIds.length
+    ? await Payment.find({
+      bookingId: { $in: allBookingIds },
+      status: { $in: ['captured', 'refunded'] },
     })
+    : [];
+
+  const paymentsByBookingId = new Map(
+    allScopedPayments
+      .filter((p) => p.bookingId)
+      .map((p) => [p.bookingId.toString(), p])
   );
+
+  const reportItems = trips.map((trip) => {
+    const tripKey = trip._id.toString();
+    const tripBookings = allScopedBookings.filter((b) => b.tripId.toString() === tripKey);
+    const confirmedBookings = tripBookings.filter((b) => {
+      const payment = paymentsByBookingId.get(b._id.toString());
+      return isSettledBooking(b) && payment?.status === 'captured';
+    });
+    const confirmedPayments = confirmedBookings
+      .map((b) => paymentsByBookingId.get(b._id.toString()))
+      .filter(Boolean);
+    const allTripPayments = tripBookings
+      .map((b) => paymentsByBookingId.get(b._id.toString()))
+      .filter(Boolean);
+
+    const totalPassengers = confirmedBookings.reduce((sum, b) => sum + b.passengers.length, 0);
+    const financials = calculateFinancials(confirmedBookings, confirmedPayments);
+    const totalCaptured = allTripPayments.reduce((sum, p) => sum + (p.amount || 0), 0);
+    const processedRefunds = allTripPayments.reduce(
+      (sum, p) => sum + (p.refund?.status === 'processed' ? p.refund.amount || 0 : 0),
+      0
+    );
+
+    const totalSeats = trip.busId?.totalSeats || trip.totalSeats;
+    const occupancyRate =
+      totalSeats > 0 ? Math.round((totalPassengers / totalSeats) * 100) : 0;
+
+    return {
+      tripId: trip._id,
+      tripCode: trip.tripCode,
+      operatorName: trip.operatorId?.name,
+      route: `${trip.routeId?.sourceCity} → ${trip.routeId?.destinationCity}`,
+      travelDate: trip.departureDate,
+      departureTime: trip.departureTime,
+      busNumber: trip.busId?.busNumber,
+      status: trip.status,
+      totalSeats,
+      bookedSeats: totalPassengers,
+      availableSeats: Math.max(0, totalSeats - totalPassengers),
+      occupancyRate,
+      revenue: financials.grossCustomerSales,
+      grossCustomerSales: financials.grossCustomerSales,
+      baseFareRevenue: financials.baseFareRevenue,
+      gstCollected: financials.gstCollected,
+      processedRefunds,
+      netSettledReceipts: totalCaptured - processedRefunds,
+    };
+  });
 
   sendSuccess(res, 200, 'Occupancy reconciliation summary generated.', {
     count: reportItems.length,

@@ -1,4 +1,6 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
+import { Utensils } from 'lucide-react';
 import {
   TrendingUp,
   Ticket,
@@ -215,6 +217,34 @@ export default function AdminDashboardPage() {
               Real-time monitoring, passenger manifest reconciliation, and seat inventory controls
             </p>
           </div>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '0.75rem',
+            padding: '0.85rem 1.15rem',
+            marginBottom: '1.5rem',
+            borderRadius: '12px',
+            background: 'var(--color-bg-secondary)',
+            border: '1px solid var(--color-border)',
+          }}
+        >
+          <div style={{ fontSize: '0.85rem', color: 'var(--color-text-secondary)' }}>
+            <strong style={{ color: 'var(--color-text-primary)' }}>En-Route Food Pre-Orders:</strong>{' '}
+            Access food stop, partner, menu, trip opt-in, and pay-at-pickup order workflows.
+          </div>
+          <Link
+            to="/admin/food"
+            className="btn btn-secondary btn-sm"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}
+          >
+            <Utensils size={15} color="var(--color-accent-light)" aria-hidden="true" />
+            <span>Open Food Management</span>
+          </Link>
         </div>
 
         {error && (

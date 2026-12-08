@@ -1,12 +1,17 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { Bus, MapPin, Clock, ArrowRight, ShieldCheck, AlertCircle, ArrowLeft } from 'lucide-react';
+import { ArrowRight, AlertCircle, ArrowLeft, MapPin } from 'lucide-react';
 import Navbar from '../../components/layout/Navbar';
 import Footer from '../../components/layout/Footer';
 import SeatMap from '../../components/bus/SeatMap';
+import RouteMap from '../../components/map/LazyRouteMap';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
 import { restoreAvailableSeats } from '../../utils/checkoutIntent';
+import {
+  extractIntermediateStopsWithCoords,
+  readStoredPhotonLocations,
+} from '../../utils/mapGeometry';
 
 export default function SeatSelectionPage() {
   const { tripId } = useParams();
@@ -135,6 +140,9 @@ export default function SeatSelectionPage() {
 
     setLocking(true);
     try {
+      // Clear any stale checkout attempt before starting a new seat-lock batch
+      sessionStorage.removeItem('bb_payment_attempt');
+
       // Acquire atomic temporary lock
       const seatNumbers = selectedSeats.map((s) => s.seatNumber);
       const lockRes = await api.post('/seats/lock', { tripId, seatNumbers });
@@ -171,6 +179,27 @@ export default function SeatSelectionPage() {
       setLocking(false);
     }
   };
+
+  const sortedStops = useMemo(() => {
+    const stops = trip?.routeId?.stops;
+    if (!Array.isArray(stops)) return [];
+    return [...stops].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  }, [trip]);
+
+  const { mappableStops, unmappedStopsCount } = useMemo(
+    () => extractIntermediateStopsWithCoords(sortedStops),
+    [sortedStops]
+  );
+
+  const photonCorridor = useMemo(
+    () => readStoredPhotonLocations(trip?.routeId?.sourceCity, trip?.routeId?.destinationCity),
+    [trip?.routeId?.sourceCity, trip?.routeId?.destinationCity]
+  );
+
+  const hasCorridorMapCoords =
+    Boolean(photonCorridor.source) ||
+    Boolean(photonCorridor.destination) ||
+    mappableStops.length > 0;
 
   if (loading) {
     return (
@@ -417,6 +446,87 @@ export default function SeatSelectionPage() {
             </div>
           </div>
         </div>
+
+        {/* Route Stops & Optional Map Overview */}
+        {(sortedStops.length > 0 || hasCorridorMapCoords) && (
+          <section
+            aria-label="Route stops and corridor overview"
+            style={{
+              marginTop: '2rem',
+              background: 'var(--color-bg-secondary)',
+              border: '1px solid var(--color-border)',
+              borderRadius: '16px',
+              padding: '1.5rem',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '1rem',
+            }}
+          >
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <h4 style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--color-text-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <MapPin size={16} color="var(--color-accent-light)" />
+                Route Stops &amp; Geographic Overview
+              </h4>
+              <span style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
+                {mappableStops.length > 0
+                  ? `${mappableStops.length} mapped stop(s) shown`
+                  : 'Stop coordinates are not stored in route data; displaying textual stops.'}
+              </span>
+            </div>
+
+            {hasCorridorMapCoords && (
+              <RouteMap
+                origin={photonCorridor.source}
+                destination={photonCorridor.destination}
+                stops={mappableStops}
+                note={
+                  unmappedStopsCount > 0
+                    ? `${unmappedStopsCount} stop(s) do not have stored coordinates and are listed in text below.`
+                    : ''
+                }
+              />
+            )}
+
+            {sortedStops.length > 0 && (
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                  gap: '0.75rem',
+                }}
+              >
+                {sortedStops.map((stop, idx) => (
+                  <div
+                    key={`${stop.stopName}-${stop.order ?? idx}`}
+                    style={{
+                      padding: '0.75rem 0.9rem',
+                      borderRadius: '10px',
+                      background: 'var(--color-bg-primary)',
+                      border: '1px solid var(--color-border)',
+                      fontSize: '0.82rem',
+                    }}
+                  >
+                    <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', marginBottom: '2px' }}>
+                      {stop.order ? `${stop.order}. ` : ''}{stop.stopName}
+                    </div>
+                    <div style={{ color: 'var(--color-text-secondary)', fontSize: '0.76rem' }}>
+                      {stop.city}{stop.landmark ? ` • ${stop.landmark}` : ''}
+                    </div>
+                    <div style={{ color: 'var(--color-text-muted)', fontSize: '0.72rem', marginTop: '4px' }}>
+                      {stop.stopType || 'stop'}
+                      {Number.isFinite(stop.distanceFromSourceKm) && stop.distanceFromSourceKm > 0
+                        ? ` • ${stop.distanceFromSourceKm} km`
+                        : ''}
+                      {Number.isFinite(stop.durationOffsetMinutes) && stop.durationOffsetMinutes > 0
+                        ? ` • +${stop.durationOffsetMinutes} min`
+                        : ''}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
       </main>
 
       <Footer />

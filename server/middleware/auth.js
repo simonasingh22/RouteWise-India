@@ -39,6 +39,11 @@ const protect = asyncHandler(async (req, res, next) => {
     return next(new AppError('Your account has been deactivated. Please contact support.', 403));
   }
 
+  // 6. Reject tokens issued before the user's most recent password change
+  if (typeof currentUser.changedPasswordAfter === 'function' && currentUser.changedPasswordAfter(decoded.iat)) {
+    return next(new AppError('Your password was recently changed. Please log in again.', 401));
+  }
+
   // Grant access
   req.user = currentUser;
   next();
@@ -62,7 +67,11 @@ const optionalAuth = asyncHandler(async (req, res, next) => {
     try {
       const decoded = jwt.verify(token, getJwtSecret());
       const currentUser = await User.findById(decoded.id);
-      if (currentUser && currentUser.isActive) {
+      if (
+        currentUser &&
+        currentUser.isActive &&
+        !(typeof currentUser.changedPasswordAfter === 'function' && currentUser.changedPasswordAfter(decoded.iat))
+      ) {
         req.user = currentUser;
       }
     } catch {

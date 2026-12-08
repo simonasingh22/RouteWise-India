@@ -1,4 +1,4 @@
-﻿const express = require('express');
+const express = require('express');
 const router = express.Router();
 const {
   searchTrips,
@@ -6,6 +6,7 @@ const {
   createTrip,
   updateTripStatus,
   cancelTrip,
+  configureTripFoodPreorder,
 } = require('./trips.controller');
 const { protect, restrictTo, optionalAuth } = require('../../middleware/auth');
 const { requireOperatorCompany } = require('../../middleware/operatorAuthorization');
@@ -96,6 +97,7 @@ router.post('/', restrictTo('admin', 'operator'), createTrip);
  *         description: Trip status updated
  */
 router.patch('/:id/status', restrictTo('admin', 'operator'), updateTripStatus);
+router.patch('/:id/food-preorder', restrictTo('admin', 'operator'), configureTripFoodPreorder);
 
 /**
  * @swagger

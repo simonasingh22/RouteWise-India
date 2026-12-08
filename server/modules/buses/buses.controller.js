@@ -11,6 +11,29 @@ const {
   assertOperatorOwnsBus,
 } = require('../../utils/operatorAuthorization');
 
+const validateSeatTemplate = (seatTemplate, expectedCount) => {
+  if (!Array.isArray(seatTemplate) || seatTemplate.length === 0) {
+    throw new AppError('seatTemplate must be a non-empty array.', 400);
+  }
+  if (expectedCount !== undefined && seatTemplate.length !== expectedCount) {
+    throw new AppError(`seatTemplate must contain exactly ${expectedCount} seats.`, 400);
+  }
+  const seen = new Set();
+  for (const seat of seatTemplate) {
+    if (!seat || typeof seat.seatNumber !== 'string' || !seat.seatNumber.trim()) {
+      throw new AppError('Every seat in seatTemplate must have a valid seatNumber.', 400);
+    }
+    const normalized = seat.seatNumber.trim().toUpperCase();
+    if (seen.has(normalized)) {
+      throw new AppError(`Duplicate seatNumber ${normalized} in seatTemplate.`, 400);
+    }
+    seen.add(normalized);
+    if (seat.basePriceOffset !== undefined && (!Number.isFinite(Number(seat.basePriceOffset)) || Number(seat.basePriceOffset) < 0)) {
+      throw new AppError('seatTemplate basePriceOffset cannot be negative.', 400);
+    }
+  }
+};
+
 /**
  * @desc    Get buses with filter, search, pagination, and role-based scoping
  * @route   GET /api/buses
@@ -76,6 +99,9 @@ const getAllBuses = asyncHandler(async (req, res) => {
  * @access  Private/Public
  */
 const getBusById = asyncHandler(async (req, res, next) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return next(new AppError('Invalid bus identifier.', 400));
+  }
   const bus = await Bus.findById(req.params.id).populate('operatorId', 'name contactPhone rating');
   if (!bus) {
     return next(new AppError('Bus not found.', 404));
@@ -117,6 +143,11 @@ const createBus = asyncHandler(async (req, res, next) => {
     );
   }
 
+  const seatCount = Number(totalSeats);
+  if (!Number.isInteger(seatCount) || seatCount < 1) {
+    return next(new AppError('totalSeats must be a positive integer.', 400));
+  }
+
   // Role scoping: If operator is creating, bind strictly to their operatorId
   if (req.user.role === 'operator') {
     if (!req.user.operatorId) {
@@ -148,11 +179,17 @@ const createBus = asyncHandler(async (req, res, next) => {
   // Auto-generate seat template if not provided or incomplete
   if (!seatTemplate || !Array.isArray(seatTemplate) || seatTemplate.length === 0) {
     seatTemplate = generateSeatTemplate({
-      totalSeats: Number(totalSeats),
+      totalSeats: seatCount,
       layoutType: layoutType || '2x2',
       busType,
       deckType: deckType || 'single',
     });
+  } else {
+    try {
+      validateSeatTemplate(seatTemplate, seatCount);
+    } catch (error) {
+      return next(error);
+    }
   }
 
   const bus = await Bus.create({
@@ -160,7 +197,7 @@ const createBus = asyncHandler(async (req, res, next) => {
     operatorId,
     name,
     busType,
-    totalSeats: Number(totalSeats),
+    totalSeats: seatCount,
     layoutType: layoutType || '2x2',
     deckType: deckType || 'single',
     seatTemplate,
@@ -184,6 +221,9 @@ const createBus = asyncHandler(async (req, res, next) => {
  * @access  Private (Admin or Operator)
  */
 const updateBus = asyncHandler(async (req, res, next) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return next(new AppError('Invalid bus identifier.', 400));
+  }
   const bus = await Bus.findById(req.params.id);
   if (!bus) {
     return next(new AppError('Bus not found.', 404));
@@ -206,6 +246,15 @@ const updateBus = asyncHandler(async (req, res, next) => {
       updates[field] = req.body[field];
     }
   });
+
+  if (updates.seatTemplate !== undefined) {
+    try {
+      validateSeatTemplate(updates.seatTemplate);
+    } catch (error) {
+      return next(error);
+    }
+    updates.totalSeats = updates.seatTemplate.length;
+  }
 
   // If changing seat layout, check if bus has future scheduled trips
   if (req.body.seatTemplate || req.body.layoutType) {
@@ -247,6 +296,9 @@ const updateBus = asyncHandler(async (req, res, next) => {
  * @access  Private (Admin or Operator)
  */
 const deleteBus = asyncHandler(async (req, res, next) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return next(new AppError('Invalid bus identifier.', 400));
+  }
   const bus = await Bus.findById(req.params.id);
   if (!bus) {
     return next(new AppError('Bus not found.', 404));

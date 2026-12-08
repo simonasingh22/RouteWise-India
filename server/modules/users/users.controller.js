@@ -24,14 +24,49 @@ const getProfile = asyncHandler(async (req, res) => {
  * @access  Private
  */
 const updateProfile = asyncHandler(async (req, res, next) => {
-  const allowedFields = ['name', 'phone', 'address', 'avatar'];
   const updates = {};
 
-  allowedFields.forEach((field) => {
-    if (req.body[field] !== undefined) {
-      updates[field] = req.body[field];
+  if (req.body.name !== undefined) {
+    if (typeof req.body.name !== 'string' || req.body.name.trim().length < 2) {
+      return next(new AppError('Name must be at least 2 characters.', 400));
     }
-  });
+    updates.name = req.body.name.trim();
+  }
+
+  if (req.body.phone !== undefined) {
+    updates.phone = req.body.phone;
+  }
+
+  if (req.body.avatar !== undefined) {
+    if (req.body.avatar === null || req.body.avatar === '') {
+      updates.avatar = null;
+    } else if (
+      typeof req.body.avatar !== 'string' ||
+      req.body.avatar.length > 500 ||
+      !/^https?:\/\/\S+$/i.test(req.body.avatar.trim())
+    ) {
+      return next(new AppError('Avatar must be a valid HTTP(S) URL.', 400));
+    } else {
+      updates.avatar = req.body.avatar.trim();
+    }
+  }
+
+  if (req.body.address !== undefined) {
+    if (typeof req.body.address !== 'object' || req.body.address === null || Array.isArray(req.body.address)) {
+      return next(new AppError('Address must be an object.', 400));
+    }
+    const allowedAddressFields = ['street', 'city', 'state', 'pincode'];
+    const addressUpdates = {};
+    for (const key of allowedAddressFields) {
+      if (req.body.address[key] !== undefined) {
+        if (typeof req.body.address[key] !== 'string' || req.body.address[key].length > 150) {
+          return next(new AppError(`address.${key} must be a valid string.`, 400));
+        }
+        addressUpdates[key] = req.body.address[key].trim();
+      }
+    }
+    updates.address = addressUpdates;
+  }
 
   const updatedUser = await User.findByIdAndUpdate(req.user._id, updates, {
     new: true,
@@ -93,6 +128,9 @@ const getAllUsers = asyncHandler(async (req, res) => {
  * @access  Private (Admin)
  */
 const getUserById = asyncHandler(async (req, res, next) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return next(new AppError('Invalid user identifier.', 400));
+  }
   const user = await User.findById(req.params.id).populate('operatorId', 'name');
   if (!user) {
     return next(new AppError('User not found.', 404));
@@ -106,6 +144,13 @@ const getUserById = asyncHandler(async (req, res, next) => {
  * @access  Private (Admin)
  */
 const updateUserStatus = asyncHandler(async (req, res, next) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return next(new AppError('Invalid user identifier.', 400));
+  }
+  if (String(req.user._id) === String(req.params.id)) {
+    return next(new AppError('Administrators cannot change their own active status.', 403));
+  }
+
   const { isActive } = req.body;
   if (typeof isActive !== 'boolean') {
     return next(new AppError('Please provide isActive boolean status.', 400));

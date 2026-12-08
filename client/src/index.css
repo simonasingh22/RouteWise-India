@@ -477,3 +477,121 @@ a:hover {
     overflow-wrap: anywhere;
   }
 }
+
+
+.spin {
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+}
+
+.search-widget-grid {
+  display: grid;
+  grid-template-columns: 1.25fr auto 1.25fr 0.95fr 0.7fr auto;
+  gap: 0.75rem;
+  align-items: end;
+}
+
+.search-widget-grid--compact {
+  grid-template-columns: 1.15fr auto 1.15fr 0.95fr 0.7fr auto;
+}
+
+.search-widget-swap {
+  justify-self: center;
+}
+
+.search-grid {
+  display: grid;
+  grid-template-columns: 280px 1fr;
+  gap: var(--spacing-xl);
+  align-items: start;
+}
+
+@media (max-width: 1024px) {
+  .search-widget-grid,
+  .search-widget-grid--compact {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .search-widget-swap {
+    grid-column: 1 / -1;
+    justify-self: center;
+  }
+
+  .search-widget-submit {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+}
+
+@media (max-width: 900px) {
+  .search-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .search-widget-grid,
+  .search-widget-grid--compact {
+    grid-template-columns: 1fr;
+  }
+
+  .search-widget-swap button {
+    transform: rotate(90deg);
+  }
+}
+
+
+.route-map-shell {
+  position: relative;
+  width: 100%;
+  height: 300px;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-secondary);
+}
+
+.route-map-shell .leaflet-container {
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  font-family: inherit;
+}
+
+@media (max-width: 768px) {
+  .route-map-shell {
+    height: 220px;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}
+
+.food-workspace-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.food-cart-aside {
+  position: sticky;
+  top: 88px;
+}
+
+@media (max-width: 960px) {
+  .food-workspace-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .food-cart-aside {
+    position: static;
+  }
+}

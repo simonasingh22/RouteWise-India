@@ -3,6 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { CheckCircle2, Bus, MapPin, Clock, Calendar, Ticket, Printer, ArrowRight, User } from 'lucide-react';
 import Navbar from '../../components/layout/Navbar';
 import Footer from '../../components/layout/Footer';
+import BookingFoodSection from '../../components/food/BookingFoodSection';
 import api from '../../services/api';
 
 export default function BookingConfirmationPage() {
@@ -293,8 +294,11 @@ export default function BookingConfirmationPage() {
           </div>
         </div>
 
+        {/* En-Route Food Pre-Order Entry Section (kept outside #printable-ticket) */}
+        <BookingFoodSection booking={booking} />
+
         {/* Action Buttons */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '1rem' }}>
+        <div className="no-print" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '1rem' }}>
           <button
             type="button"
             onClick={() => window.print()}
@@ -304,6 +308,15 @@ export default function BookingConfirmationPage() {
             <Printer size={16} />
             Print Ticket
           </button>
+
+          <Link
+            to={`/bookings/${booking._id}/journey`}
+            className="btn btn-secondary"
+            style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.65rem 1.5rem' }}
+          >
+            <Bus size={16} />
+            Open Journey Companion
+          </Link>
 
           <Link
             to="/my-bookings"

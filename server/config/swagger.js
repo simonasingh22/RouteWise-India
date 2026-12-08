@@ -1,3 +1,4 @@
+const path = require('path');
 const swaggerJsdoc = require('swagger-jsdoc');
 
 const options = {
@@ -34,7 +35,10 @@ const options = {
     },
     security: [{ bearerAuth: [] }, { cookieAuth: [] }],
   },
-  apis: ['./modules/**/*.js', './server.js'],
+  apis: [
+    path.join(__dirname, '../modules/**/*.js'),
+    path.join(__dirname, '../server.js'),
+  ],
 };
 
 const swaggerSpec = swaggerJsdoc(options);

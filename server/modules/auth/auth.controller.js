@@ -5,6 +5,12 @@ const { AppError, asyncHandler, sendSuccess } = require('../../utils/helpers');
 const { logAuditAction } = require('../../middleware/audit');
 const { getJwtSecret } = require('../../config/auth');
 
+const cookieSecurityOptions = () => ({
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production',
+  sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+});
+
 /**
  * Sign JWT token for user
  */
@@ -25,12 +31,10 @@ const createSendToken = (user, statusCode, req, res, message = 'Success') => {
   const token = signToken(user._id);
 
   const cookieOptions = {
+    ...cookieSecurityOptions(),
     expires: new Date(
       Date.now() + (Number(process.env.JWT_COOKIE_EXPIRES_IN) || 7) * 24 * 60 * 60 * 1000
     ),
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
   };
 
   res.cookie('jwt', token, cookieOptions);
@@ -155,8 +159,8 @@ const getMe = asyncHandler(async (req, res) => {
  */
 const logout = asyncHandler(async (req, res) => {
   res.cookie('jwt', 'loggedout', {
-    expires: new Date(Date.now() + 5 * 1000),
-    httpOnly: true,
+    ...cookieSecurityOptions(),
+    expires: new Date(0),
   });
 
   if (req.user) {
@@ -186,7 +190,7 @@ const updatePassword = asyncHandler(async (req, res, next) => {
     return next(new AppError('Please provide both current and new password.', 400));
   }
 
-  if (newPassword.length < 8) {
+  if (typeof newPassword !== 'string' || newPassword.length < 8) {
     return next(new AppError('New password must be at least 8 characters long.', 400));
   }
 
@@ -196,7 +200,16 @@ const updatePassword = asyncHandler(async (req, res, next) => {
   }
 
   user.password = newPassword;
+  user.passwordChangedAt = new Date(Date.now() - 1000);
   await user.save();
+
+  await logAuditAction({
+    req,
+    action: 'USER_UPDATE',
+    entityType: 'User',
+    entityId: user._id,
+    details: { passwordUpdated: true },
+  });
 
   createSendToken(user, 200, req, res, 'Password updated successfully.');
 });
@@ -208,7 +221,7 @@ const updatePassword = asyncHandler(async (req, res, next) => {
  */
 const forgotPassword = asyncHandler(async (req, res, next) => {
   const { email } = req.body;
-  if (!email) {
+  if (!email || typeof email !== 'string') {
     return next(new AppError('Please provide an email address.', 400));
   }
 
@@ -226,9 +239,12 @@ const forgotPassword = asyncHandler(async (req, res, next) => {
 
   await user.save({ validateBeforeSave: false });
 
-  // In production, send email; in development/assessment, return token for verification
-  sendSuccess(res, 200, 'Password reset token generated.', {
-    resetToken: process.env.NODE_ENV !== 'production' ? resetToken : undefined,
+  // Never leak reset tokens in HTTP responses unless explicitly opted in during local development.
+  const exposeDevToken =
+    process.env.NODE_ENV === 'development' && process.env.ALLOW_DEV_RESET_TOKEN === 'true';
+
+  sendSuccess(res, 200, 'If that email is registered, a password reset link has been sent.', {
+    ...(exposeDevToken ? { resetToken } : {}),
   });
 });
 
@@ -238,6 +254,10 @@ const forgotPassword = asyncHandler(async (req, res, next) => {
  * @access  Public
  */
 const resetPassword = asyncHandler(async (req, res, next) => {
+  if (!req.params.token || typeof req.params.token !== 'string') {
+    return next(new AppError('Token is invalid or has expired.', 400));
+  }
+
   const hashedToken = crypto.createHash('sha256').update(req.params.token).digest('hex');
 
   const user = await User.findOne({
@@ -249,14 +269,26 @@ const resetPassword = asyncHandler(async (req, res, next) => {
     return next(new AppError('Token is invalid or has expired.', 400));
   }
 
-  if (!req.body.password || req.body.password.length < 8) {
+  if (!req.body.password || typeof req.body.password !== 'string' || req.body.password.length < 8) {
     return next(new AppError('Password must be at least 8 characters long.', 400));
   }
 
   user.password = req.body.password;
   user.passwordResetToken = undefined;
   user.passwordResetExpires = undefined;
+  user.passwordChangedAt = new Date(Date.now() - 1000);
   await user.save();
+
+  await logAuditAction({
+    req,
+    action: 'USER_UPDATE',
+    entityType: 'User',
+    entityId: user._id,
+    userId: user._id,
+    userName: user.name,
+    userRole: user.role,
+    details: { passwordReset: true },
+  });
 
   createSendToken(user, 200, req, res, 'Password reset successfully.');
 });

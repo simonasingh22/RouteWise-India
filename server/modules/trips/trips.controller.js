@@ -2,21 +2,29 @@ const mongoose = require('mongoose');
 const Trip = require('./Trip.model');
 const Route = require('../routes/Route.model');
 const Bus = require('../buses/Bus.model');
-const Operator = require('../operators/Operator.model');
 const Seat = require('../seats/Seat.model');
+const Booking = require('../bookings/Booking.model');
+const FoodStop = require('../food/FoodStop.model');
 const { AppError, asyncHandler, sendSuccess } = require('../../utils/helpers');
 const { logAuditAction } = require('../../middleware/audit');
 const {
-  parsePagination,
-  literalRegex,
-  parseOptionalNumber,
-} = require('../../utils/queryValidation');
+  parseCalendarDateUTC,
+  combineDepartureDateTime,
+  isValidTimeString,
+} = require('../../utils/dateTime');
 const {
-  getActiveOperatorCompanyId,
   assertOperatorOwnsTrip,
-  getOperatorTripPairs,
-  applyOperatorTripScope,
 } = require('../../utils/operatorAuthorization');
+const { getInventoryProvider } = require('../../services/inventory/InventoryRegistry');
+const { syncFoodOrdersForTripCancellation } = require('../food/foodOrderSync.service');
+
+const ALLOWED_TRIP_TRANSITIONS = {
+  scheduled: ['boarding', 'in-transit', 'cancelled'],
+  boarding: ['in-transit', 'cancelled'],
+  'in-transit': ['completed'],
+  completed: [],
+  cancelled: [],
+};
 
 /**
  * @desc    Search and filter trips (Public Passenger Journey)
@@ -24,127 +32,9 @@ const {
  * @access  Public
  */
 const searchTrips = asyncHandler(async (req, res) => {
-  const {
-    sourceCity,
-    destinationCity,
-    departureDate,
-    busType,
-    operatorId,
-    minFare,
-    maxFare,
-    sortBy,
-  } = req.query;
-  const { page, limit, skip } = parsePagination(req.query, { defaultLimit: 20 });
-
-  const tripQuery = {
-    status: { $in: ['scheduled', 'boarding'] },
-  };
-
-  // 1. Filter by Route (source & destination)
-  if (sourceCity || destinationCity) {
-    const routeQuery = { isActive: true };
-    if (sourceCity) {
-      const sourceCityRegex = literalRegex(sourceCity, { field: 'sourceCity', maxLength: 80, exact: true });
-      if (sourceCityRegex) routeQuery.sourceCity = sourceCityRegex;
-    }
-    if (destinationCity) {
-      const destinationCityRegex = literalRegex(destinationCity, { field: 'destinationCity', maxLength: 80, exact: true });
-      if (destinationCityRegex) routeQuery.destinationCity = destinationCityRegex;
-    }
-
-    const matchingRoutes = await Route.find(routeQuery).select('_id');
-    const routeIds = matchingRoutes.map((r) => r._id);
-    tripQuery.routeId = { $in: routeIds };
-  }
-
-  // 2. Filter by Departure Date
-  if (departureDate) {
-    if (typeof departureDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(departureDate)) {
-      throw new AppError('departureDate must use YYYY-MM-DD format.', 400);
-    }
-    const startOfDay = new Date(departureDate);
-    if (Number.isNaN(startOfDay.getTime()) || startOfDay.toISOString().slice(0, 10) !== departureDate) {
-      throw new AppError('departureDate must be a valid calendar date.', 400);
-    }
-    startOfDay.setUTCHours(0, 0, 0, 0);
-
-    const endOfDay = new Date(departureDate);
-    endOfDay.setUTCHours(23, 59, 59, 999);
-
-    tripQuery.departureDate = { $gte: startOfDay, $lte: endOfDay };
-  }
-
-  // 3. Filter by Operator
-  if (operatorId) {
-    if (!mongoose.isValidObjectId(operatorId)) {
-      throw new AppError('operatorId must be a valid identifier.', 400);
-    }
-    tripQuery.operatorId = operatorId;
-  }
-
-  // 4. Filter by Bus Type
-  if (busType) {
-    if (typeof busType !== 'string' || !Bus.schema.path('busType').enumValues.includes(busType)) {
-      throw new AppError('busType is not supported.', 400);
-    }
-    const matchingBuses = await Bus.find({ busType, status: 'active' }).select('_id');
-    const busIds = matchingBuses.map((b) => b._id);
-    tripQuery.busId = { $in: busIds };
-  }
-
-  // 5. Filter by Fares
-  const parsedMinFare = parseOptionalNumber(minFare, { field: 'minFare' });
-  const parsedMaxFare = parseOptionalNumber(maxFare, { field: 'maxFare' });
-  if (parsedMinFare !== undefined && parsedMaxFare !== undefined && parsedMinFare > parsedMaxFare) {
-    throw new AppError('minFare cannot be greater than maxFare.', 400);
-  }
-  if (parsedMinFare !== undefined || parsedMaxFare !== undefined) {
-    tripQuery['fares.seater'] = {};
-    if (parsedMinFare !== undefined) tripQuery['fares.seater'].$gte = parsedMinFare;
-    if (parsedMaxFare !== undefined) tripQuery['fares.seater'].$lte = parsedMaxFare;
-  }
-
-  // Role scoping: If operator is requesting their trips list
-  if (req.user?.role === 'operator') {
-    const operatorId = await getActiveOperatorCompanyId(req.user);
-    const pairs = await getOperatorTripPairs(operatorId);
-    tripQuery.operatorId = operatorId;
-    applyOperatorTripScope(tripQuery, pairs.map((pair) => pair.tripId));
-    delete tripQuery.status; // Operators can see their completed/cancelled trips
-  }
-
-  // Sort Options
-  let sortOption = { departureDate: 1, departureTime: 1 };
-  if (sortBy === 'price_asc') {
-    sortOption = { 'fares.seater': 1 };
-  } else if (sortBy === 'price_desc') {
-    sortOption = { 'fares.seater': -1 };
-  } else if (sortBy === 'departure_desc') {
-    sortOption = { departureTime: -1 };
-  } else if (sortBy !== undefined && sortBy !== 'departure_asc') {
-    throw new AppError('sortBy is not supported.', 400);
-  }
-
-  const [trips, total] = await Promise.all([
-    Trip.find(tripQuery)
-      .populate('routeId', 'sourceCity sourceState destinationCity destinationState estimatedDurationMinutes distanceKm')
-      .populate('busId', 'name busNumber busType amenities totalSeats layoutType deckType')
-      .populate('operatorId', 'name rating totalRatings logo cancellationPolicy')
-      .sort(sortOption)
-      .skip(skip)
-      .limit(limit),
-    Trip.countDocuments(tripQuery),
-  ]);
-
-  sendSuccess(res, 200, 'Trips retrieved successfully.', {
-    trips,
-    pagination: {
-      total,
-      page,
-      limit,
-      pages: Math.ceil(total / limit),
-    },
-  });
+  const provider = getInventoryProvider(req.query?.provider);
+  const result = await provider.searchTrips(req.query, { user: req.user });
+  sendSuccess(res, 200, 'Trips retrieved successfully.', result);
 });
 
 /**
@@ -152,17 +42,10 @@ const searchTrips = asyncHandler(async (req, res) => {
  * @route   GET /api/trips/:id
  * @access  Public
  */
-const getTripById = asyncHandler(async (req, res, next) => {
-  const trip = await Trip.findById(req.params.id)
-    .populate('routeId', 'sourceCity sourceState destinationCity destinationState stops distanceKm estimatedDurationMinutes')
-    .populate('busId', 'name busNumber busType amenities totalSeats layoutType deckType')
-    .populate('operatorId', 'name rating totalRatings logo cancellationPolicy');
-
-  if (!trip) {
-    return next(new AppError('Trip not found.', 404));
-  }
-
-  sendSuccess(res, 200, 'Trip details retrieved.', { trip });
+const getTripById = asyncHandler(async (req, res) => {
+  const provider = getInventoryProvider(req.query?.provider);
+  const result = await provider.getTripDetails(req.params.id, { user: req.user });
+  sendSuccess(res, 200, 'Trip details retrieved.', result);
 });
 
 /**
@@ -193,6 +76,31 @@ const createTrip = asyncHandler(async (req, res, next) => {
     );
   }
 
+  if (!isValidTimeString(departureTime) || !isValidTimeString(arrivalTime)) {
+    return next(new AppError('departureTime and arrivalTime must use 24-hour HH:mm format.', 400));
+  }
+
+  const parsedDepDate = parseCalendarDateUTC(departureDate);
+  const parsedArrDate = parseCalendarDateUTC(arrivalDate);
+  if (!parsedDepDate || !parsedArrDate) {
+    return next(new AppError('Please provide valid departureDate and arrivalDate values.', 400));
+  }
+
+  const depMoment = combineDepartureDateTime(parsedDepDate, departureTime);
+  const arrMoment = combineDepartureDateTime(parsedArrDate, arrivalTime);
+  if (depMoment.getTime() <= Date.now()) {
+    return next(new AppError('Departure date and time must be in the future.', 400));
+  }
+  if (arrMoment.getTime() <= depMoment.getTime()) {
+    return next(new AppError('Arrival date and time must be after departure.', 400));
+  }
+
+  const seaterFare = Number(fares.seater);
+  const sleeperFare = Number(fares.sleeper ?? 0);
+  if (!Number.isFinite(seaterFare) || seaterFare < 0 || !Number.isFinite(sleeperFare) || sleeperFare < 0) {
+    return next(new AppError('Trip fares must be non-negative numbers.', 400));
+  }
+
   // Operator isolation
   if (req.user.role === 'operator') {
     if (!req.user.operatorId) {
@@ -207,6 +115,25 @@ const createTrip = asyncHandler(async (req, res, next) => {
   const bus = await Bus.findOne({ _id: busId, operatorId, status: 'active' });
   if (!bus) {
     return next(new AppError('Selected bus is invalid, inactive, or does not belong to this operator.', 400));
+  }
+
+  // Verify bus does not have an overlapping active trip
+  const existingBusTrips = await Trip.find({
+    busId: bus._id,
+    status: { $in: ['scheduled', 'boarding', 'in-transit'] },
+  }).select('departureDate departureTime arrivalDate arrivalTime tripCode');
+  const overlappingTrip = existingBusTrips.find((existing) => {
+    const existingDep = combineDepartureDateTime(existing.departureDate, existing.departureTime);
+    const existingArr = combineDepartureDateTime(existing.arrivalDate, existing.arrivalTime);
+    return depMoment < existingArr && arrMoment > existingDep;
+  });
+  if (overlappingTrip) {
+    return next(
+      new AppError(
+        `Bus is already assigned to overlapping trip ${overlappingTrip.tripCode}.`,
+        409
+      )
+    );
   }
 
   // Verify route exists
@@ -241,13 +168,13 @@ const createTrip = asyncHandler(async (req, res, next) => {
     busId: bus._id,
     operatorId,
     routeId: route._id,
-    departureDate: new Date(departureDate),
-    departureTime,
-    arrivalDate: new Date(arrivalDate),
-    arrivalTime,
+    departureDate: parsedDepDate,
+    departureTime: departureTime.trim(),
+    arrivalDate: parsedArrDate,
+    arrivalTime: arrivalTime.trim(),
     fares: {
-      seater: Number(fares.seater),
-      sleeper: Number(fares.sleeper || 0),
+      seater: seaterFare,
+      sleeper: sleeperFare,
     },
     boardingPoints,
     droppingPoints,
@@ -257,11 +184,10 @@ const createTrip = asyncHandler(async (req, res, next) => {
   });
 
   // ─── INSTANTIATE SEAT INVENTORY FOR THIS TRIP ───
-  // Guarantees immediate seat availability tracking and unique compound index integrity
   const seatDocs = bus.seatTemplate.map((tmpl) => {
     const isSleeper = tmpl.seatType === 'sleeper';
-    const baseFare = isSleeper ? Number(fares.sleeper || fares.seater) : Number(fares.seater);
-    const finalFare = baseFare + (tmpl.basePriceOffset || 0);
+    const baseFare = isSleeper ? (sleeperFare || seaterFare) : seaterFare;
+    const finalFare = Math.max(0, baseFare + (tmpl.basePriceOffset || 0));
 
     return {
       tripId: trip._id,
@@ -277,7 +203,12 @@ const createTrip = asyncHandler(async (req, res, next) => {
     };
   });
 
-  await Seat.insertMany(seatDocs);
+  try {
+    await Seat.insertMany(seatDocs);
+  } catch (error) {
+    await Trip.deleteOne({ _id: trip._id });
+    throw error;
+  }
 
   await logAuditAction({
     req,
@@ -320,6 +251,53 @@ const updateTripStatus = asyncHandler(async (req, res, next) => {
     }
   }
 
+  const wasAlreadyCancelled = trip.status === 'cancelled';
+
+  if (trip.status !== status) {
+    const allowedNext = ALLOWED_TRIP_TRANSITIONS[trip.status] || [];
+    if (!allowedNext.includes(status)) {
+      return next(
+        new AppError(`Cannot transition trip status from '${trip.status}' to '${status}'.`, 409)
+      );
+    }
+  }
+
+  if (status === 'cancelled' && wasAlreadyCancelled) {
+    const foodOrderSync = await syncFoodOrdersForTripCancellation({
+      trip,
+      req,
+      reason: req.body?.reason,
+    });
+    const hasSyncFailure = ['failed', 'partial_failure'].includes(foodOrderSync.status);
+    return sendSuccess(
+      res,
+      200,
+      hasSyncFailure
+        ? 'Trip cancellation already processed, but linked food order synchronization had failures and needs retry.'
+        : 'Trip cancellation already processed.',
+      { trip, foodOrderSync, duplicate: true }
+    );
+  }
+
+  if (status === 'cancelled' && !wasAlreadyCancelled) {
+    const confirmedBookingsCount = await Booking.countDocuments({
+      tripId: trip._id,
+      bookingStatus: 'confirmed',
+    });
+    if (confirmedBookingsCount > 0) {
+      return next(
+        new AppError(
+          `Cannot cancel trip while ${confirmedBookingsCount} confirmed booking(s) remain active. Cancel those bookings first.`,
+          409
+        )
+      );
+    }
+    await Seat.updateMany(
+      { tripId: trip._id, status: 'locked' },
+      { status: 'available', lockedBy: null, lockedAt: null, lockExpiresAt: null, lockToken: null }
+    );
+  }
+
   trip.status = status;
   await trip.save();
 
@@ -330,6 +308,23 @@ const updateTripStatus = asyncHandler(async (req, res, next) => {
     entityId: trip._id,
     details: { status },
   });
+
+  if (status === 'cancelled') {
+    const foodOrderSync = await syncFoodOrdersForTripCancellation({
+      trip,
+      req,
+      reason: req.body?.reason,
+    });
+    const hasSyncFailure = ['failed', 'partial_failure'].includes(foodOrderSync.status);
+    return sendSuccess(
+      res,
+      200,
+      hasSyncFailure
+        ? 'Trip cancelled, but linked food order synchronization had failures and needs retry.'
+        : 'Trip status updated to cancelled.',
+      { trip, foodOrderSync }
+    );
+  }
 
   sendSuccess(res, 200, `Trip status updated to ${status}.`, { trip });
 });
@@ -353,24 +348,147 @@ const cancelTrip = asyncHandler(async (req, res, next) => {
     }
   }
 
-  trip.status = 'cancelled';
-  await trip.save();
+  if (trip.status === 'completed') {
+    return next(new AppError('Completed trips cannot be cancelled.', 409));
+  }
 
-  // Release any temporary locked seats
-  await Seat.updateMany(
-    { tripId: trip._id, status: 'locked' },
-    { status: 'available', lockedBy: null, lockedAt: null, lockExpiresAt: null, lockToken: null }
+  const wasAlreadyCancelled = trip.status === 'cancelled';
+
+  if (!wasAlreadyCancelled) {
+    const confirmedBookingsCount = await Booking.countDocuments({
+      tripId: trip._id,
+      bookingStatus: 'confirmed',
+    });
+    if (confirmedBookingsCount > 0) {
+      return next(
+        new AppError(
+          `Cannot cancel trip while ${confirmedBookingsCount} confirmed booking(s) remain active. Cancel those bookings first.`,
+          409
+        )
+      );
+    }
+
+    trip.status = 'cancelled';
+    await trip.save();
+
+    // Release any temporary locked seats
+    await Seat.updateMany(
+      { tripId: trip._id, status: 'locked' },
+      { status: 'available', lockedBy: null, lockedAt: null, lockExpiresAt: null, lockToken: null }
+    );
+
+    await logAuditAction({
+      req,
+      action: 'TRIP_CANCEL',
+      entityType: 'Trip',
+      entityId: trip._id,
+      details: { reason: req.body?.reason || 'Operator cancelled trip' },
+    });
+  }
+
+  const foodOrderSync = await syncFoodOrdersForTripCancellation({
+    trip,
+    req,
+    reason: req.body?.reason,
+  });
+  const hasSyncFailure = ['failed', 'partial_failure'].includes(foodOrderSync.status);
+
+  sendSuccess(
+    res,
+    200,
+    hasSyncFailure
+      ? wasAlreadyCancelled
+        ? 'Trip cancellation already processed, but linked food order synchronization had failures and needs retry.'
+        : 'Trip cancelled, but linked food order synchronization had failures and needs retry.'
+      : wasAlreadyCancelled
+        ? 'Trip cancellation already processed.'
+        : 'Trip cancelled successfully.',
+    {
+      trip,
+      foodOrderSync,
+      ...(wasAlreadyCancelled ? { duplicate: true } : {}),
+    }
   );
+});
+
+/**
+ * @desc    Configure explicit per-trip opt-in for stop food pre-ordering
+ * @route   PATCH /api/trips/:id/food-preorder
+ * @access  Private (Admin or Owning Operator)
+ */
+const configureTripFoodPreorder = asyncHandler(async (req, res, next) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return next(new AppError('Invalid trip identifier.', 400));
+  }
+
+  const trip = await Trip.findById(req.params.id);
+  if (!trip) {
+    return next(new AppError('Trip not found.', 404));
+  }
+
+  if (req.user.role === 'operator') {
+    try {
+      await assertOperatorOwnsTrip(req.operatorCompanyId, trip);
+    } catch (error) {
+      return next(error);
+    }
+  }
+
+  if (['completed', 'cancelled'].includes(trip.status)) {
+    return next(new AppError('Cannot configure food pre-ordering on completed or cancelled trips.', 409));
+  }
+
+  const { foodPreorderEnabled, enabledFoodStopIds } = req.body || {};
+  if (typeof foodPreorderEnabled !== 'boolean') {
+    return next(new AppError('foodPreorderEnabled must be a boolean.', 400));
+  }
+
+  let validatedStopIds = [];
+  if (enabledFoodStopIds !== undefined) {
+    if (!Array.isArray(enabledFoodStopIds)) {
+      return next(new AppError('enabledFoodStopIds must be an array of FoodStop identifiers.', 400));
+    }
+    const uniqueIds = [...new Set(enabledFoodStopIds.map(String))];
+    for (const stopId of uniqueIds) {
+      if (!mongoose.isValidObjectId(stopId)) {
+        return next(new AppError('Each enabledFoodStopIds entry must be a valid identifier.', 400));
+      }
+    }
+    if (uniqueIds.length > 0) {
+      const validStops = await FoodStop.find({
+        _id: { $in: uniqueIds },
+        routeId: trip.routeId,
+        isActive: true,
+      }).select('_id');
+      if (validStops.length !== uniqueIds.length) {
+        return next(new AppError('All enabledFoodStopIds must belong to active food stops on this trip route.', 400));
+      }
+      validatedStopIds = validStops.map((s) => s._id);
+    }
+  } else if (foodPreorderEnabled) {
+    return next(new AppError('Please specify enabledFoodStopIds when enabling food pre-ordering on a trip.', 400));
+  }
+
+  if (foodPreorderEnabled && validatedStopIds.length === 0) {
+    return next(new AppError('At least one active food stop is required to enable food pre-ordering.', 400));
+  }
+
+  trip.foodPreorderEnabled = foodPreorderEnabled;
+  trip.enabledFoodStopIds = foodPreorderEnabled ? validatedStopIds : [];
+  await trip.save();
 
   await logAuditAction({
     req,
-    action: 'TRIP_CANCEL',
+    action: 'TRIP_FOOD_CONFIG_UPDATE',
     entityType: 'Trip',
     entityId: trip._id,
-    details: { reason: req.body.reason || 'Operator cancelled trip' },
+    details: {
+      foodPreorderEnabled: trip.foodPreorderEnabled,
+      enabledFoodStopIds: trip.enabledFoodStopIds.map(String),
+    },
   });
 
-  sendSuccess(res, 200, 'Trip cancelled successfully.', { trip });
+  sendSuccess(res, 200, 'Trip food pre-order configuration updated.', { trip });
 });
 
 module.exports = {
@@ -379,4 +497,5 @@ module.exports = {
   createTrip,
   updateTripStatus,
   cancelTrip,
+  configureTripFoodPreorder,
 };

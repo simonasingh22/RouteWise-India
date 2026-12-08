@@ -112,7 +112,6 @@ const cancellationSchema = new mongoose.Schema(
 
 // ─── Indexes ─────────────────────────────────────────────────────
 cancellationSchema.index({ bookingId: 1 }, { unique: true });
-cancellationSchema.index({ pnr: 1 });
 cancellationSchema.index({ userId: 1, createdAt: -1 });
 cancellationSchema.index({ operatorId: 1, createdAt: -1 });
 

@@ -5,6 +5,7 @@ const Booking = require('../modules/bookings/Booking.model');
 const Payment = require('../modules/payments/Payment.model');
 const Seat = require('../modules/seats/Seat.model');
 const Trip = require('../modules/trips/Trip.model');
+const FoodOrder = require('../modules/food/FoodOrder.model');
 const AuditLog = require('../modules/auditLogs/AuditLog.model');
 const { cancelBooking } = require('../modules/cancellations/cancellations.controller');
 
@@ -75,6 +76,7 @@ const setup = (t, fixture, overrides = {}) => {
   let releasedSeatsCount = 0;
 
   stub(t, Booking, 'findById', () => queryResult(fixture.booking));
+  stub(t, Booking, 'updateOne', async () => ({ modifiedCount: 1 }));
   stub(t, Cancellation, 'findOne', async () => cancellation);
   stub(t, Cancellation, 'create', async (data) => {
     createCount += 1;
@@ -133,6 +135,7 @@ const setup = (t, fixture, overrides = {}) => {
       ? { _id: fixture.booking.tripId._id }
       : null
   ));
+  stub(t, FoodOrder, 'find', async () => []);
   stub(t, AuditLog, 'create', async () => ({}));
 
   return {

@@ -61,6 +61,7 @@ const userSchema = new mongoose.Schema(
     // Password reset fields (Phase 4)
     passwordResetToken: { type: String, select: false },
     passwordResetExpires: { type: Date, select: false },
+    passwordChangedAt: { type: Date, default: null },
     lastLogin: Date,
   },
   {
@@ -71,7 +72,6 @@ const userSchema = new mongoose.Schema(
 );
 
 // ─── Indexes ─────────────────────────────────────────────────────
-userSchema.index({ email: 1 });
 userSchema.index({ role: 1, isActive: 1 });
 
 // ─── Hash password before saving ─────────────────────────────────
@@ -84,6 +84,13 @@ userSchema.pre('save', async function () {
 // ─── Instance method: compare passwords ──────────────────────────
 userSchema.methods.comparePassword = async function (candidatePassword) {
   return bcrypt.compare(candidatePassword, this.password);
+};
+
+// ─── Instance method: detect tokens issued before password change ──
+userSchema.methods.changedPasswordAfter = function (jwtTimestamp) {
+  if (!this.passwordChangedAt || !jwtTimestamp) return false;
+  const changedTimestamp = Math.floor(this.passwordChangedAt.getTime() / 1000);
+  return changedTimestamp > jwtTimestamp;
 };
 
 // ─── Virtual: full name (alias) ───────────────────────────────────

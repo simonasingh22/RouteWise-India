@@ -103,11 +103,50 @@ const tripSchema = new mongoose.Schema(
       default: [],
       select: false,
     },
+    // Explicit per-trip opt-in for stop food pre-ordering (disabled by default).
+    foodPreorderEnabled: {
+      type: Boolean,
+      default: false,
+    },
+    enabledFoodStopIds: {
+      type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'FoodStop' }],
+      default: [],
+    },
     status: {
       type: String,
       enum: ['scheduled', 'boarding', 'in-transit', 'completed', 'cancelled'],
       default: 'scheduled',
       index: true,
+    },
+    foodOrderSync: {
+      status: {
+        type: String,
+        enum: ['none', 'no_orders', 'completed', 'partial_failure', 'failed'],
+        default: 'none',
+      },
+      source: {
+        type: String,
+        enum: ['booking_cancelled', 'trip_cancelled', null],
+        default: null,
+      },
+      totalOrders: { type: Number, default: 0, min: 0 },
+      cancelledCount: { type: Number, default: 0, min: 0 },
+      alreadyTerminalCount: { type: Number, default: 0, min: 0 },
+      failedCount: { type: Number, default: 0, min: 0 },
+      failedOrderIds: {
+        type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'FoodOrder' }],
+        default: [],
+        validate: [
+          (arr) => !Array.isArray(arr) || arr.length <= 50,
+          'failedOrderIds cannot store more than 50 entries',
+        ],
+      },
+      disruptionsRecorded: { type: Number, default: 0, min: 0 },
+      lastAttemptedAt: { type: Date, default: null },
+      lastSucceededAt: { type: Date, default: null },
+      recoveredAt: { type: Date, default: null },
+      lastError: { type: String, trim: true, default: '', maxlength: 300 },
+      durableTrackingSaved: { type: Boolean, default: false },
     },
   },
   {

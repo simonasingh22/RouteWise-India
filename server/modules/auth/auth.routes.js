@@ -1,4 +1,4 @@
-﻿const express = require('express');
+const express = require('express');
 const router = express.Router();
 const {
   register,
@@ -10,6 +10,7 @@ const {
   resetPassword,
 } = require('./auth.controller');
 const { protect } = require('../../middleware/auth');
+const { passwordResetLimiter } = require('../../middleware/sensitiveRateLimit');
 
 /**
  * @swagger
@@ -132,7 +133,7 @@ router.post('/logout', protect, logout);
  *       200:
  *         description: Password updated
  */
-router.patch('/update-password', protect, updatePassword);
+router.patch('/update-password', protect, passwordResetLimiter, updatePassword);
 
 /**
  * @swagger
@@ -155,7 +156,7 @@ router.patch('/update-password', protect, updatePassword);
  *       200:
  *         description: Reset token dispatched
  */
-router.post('/forgot-password', forgotPassword);
+router.post('/forgot-password', passwordResetLimiter, forgotPassword);
 
 /**
  * @swagger
@@ -184,6 +185,6 @@ router.post('/forgot-password', forgotPassword);
  *       200:
  *         description: Password reset successful
  */
-router.patch('/reset-password/:token', resetPassword);
+router.patch('/reset-password/:token', passwordResetLimiter, resetPassword);
 
 module.exports = router;

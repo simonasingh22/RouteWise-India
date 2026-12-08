@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect } from 'react';
-import api from '../services/api';
+import api, { setAuthToken } from '../services/api';
 
 const AuthContext = createContext(null);
 
@@ -8,33 +8,23 @@ export function AuthProvider({ children }) {
   const [token, setToken] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // Initialize from localStorage and verify session
+  // Verify active HttpOnly cookie session on mount (no JWT stored in localStorage)
   useEffect(() => {
     const clearSession = () => {
       localStorage.removeItem('bb_user');
+      setAuthToken(null);
       setUser(null);
       setToken(null);
     };
     window.addEventListener('bb:session-expired', clearSession);
 
     const initAuth = async () => {
-      const stored = localStorage.getItem('bb_user');
-      let cachedToken = null;
-      if (stored) {
-        try {
-          const parsed = JSON.parse(stored);
-          cachedToken = parsed.token || null;
-        } catch {
-          clearSession();
-        }
-      }
-
+      // Remove any legacy persisted JWT from earlier builds
+      localStorage.removeItem('bb_user');
       try {
-        // The server also accepts its HttpOnly cookie when local storage is empty.
         const res = await api.get('/auth/me');
         if (res.data?.success && res.data?.data?.user) {
           setUser(res.data.data.user);
-          setToken(cachedToken);
         }
       } catch {
         clearSession();
@@ -52,9 +42,9 @@ export function AuthProvider({ children }) {
     if (res.data?.success) {
       const { token: jwtToken, data } = res.data;
       const userData = data.user;
+      setAuthToken(jwtToken);
       setUser(userData);
       setToken(jwtToken);
-      localStorage.setItem('bb_user', JSON.stringify({ token: jwtToken, user: userData }));
       return { success: true, user: userData };
     }
     return { success: false, message: res.data?.message || 'Login failed' };
@@ -65,9 +55,9 @@ export function AuthProvider({ children }) {
     if (res.data?.success) {
       const { token: jwtToken, data } = res.data;
       const registeredUser = data.user;
+      setAuthToken(jwtToken);
       setUser(registeredUser);
       setToken(jwtToken);
-      localStorage.setItem('bb_user', JSON.stringify({ token: jwtToken, user: registeredUser }));
       return { success: true, user: registeredUser };
     }
     return { success: false, message: res.data?.message || 'Registration failed' };
@@ -79,6 +69,7 @@ export function AuthProvider({ children }) {
     } catch {
       // Ignore network errors on logout
     } finally {
+      setAuthToken(null);
       setUser(null);
       setToken(null);
       localStorage.removeItem('bb_user');
@@ -87,18 +78,6 @@ export function AuthProvider({ children }) {
 
   const updateProfile = (updatedUser) => {
     setUser(updatedUser);
-    const stored = localStorage.getItem('bb_user');
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored);
-        localStorage.setItem(
-          'bb_user',
-          JSON.stringify({ ...parsed, user: updatedUser })
-        );
-      } catch {
-        // Ignore
-      }
-    }
   };
 
   const isAdmin = () => user?.role === 'admin';

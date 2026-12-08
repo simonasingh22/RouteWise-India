@@ -1,9 +1,12 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { Bus, AlertTriangle, X, CheckCircle2 } from 'lucide-react';
 import Navbar from '../../components/layout/Navbar';
 import Footer from '../../components/layout/Footer';
 import api from '../../services/api';
+import { combineLocalTripDateTime } from '../../utils/localDate';
+import { getBookingFoodEligibility } from '../../utils/foodOrderHelpers';
+import { restoreDialogFocus, trapDialogFocusOnKeyDown } from '../../utils/foodCatalogController';
 
 export default function MyBookingsPage() {
   const [bookings, setBookings] = useState([]);
@@ -19,6 +22,12 @@ export default function MyBookingsPage() {
   const [cancelReason, setCancelReason] = useState('Change of travel plans');
   const [cancelling, setCancelling] = useState(false);
   const [cancelSuccessMsg, setCancelSuccessMsg] = useState('');
+  const [modalError, setModalError] = useState('');
+  const cancelDialogRef = useRef(null);
+  const cancelCloseBtnRef = useRef(null);
+  const cancelTriggerRef = useRef(null);
+  const cancelDialogWasOpenRef = useRef(false);
+  const pageHeadingRef = useRef(null);
 
   const fetchBookings = async () => {
     setLoading(true);
@@ -42,18 +51,57 @@ export default function MyBookingsPage() {
     fetchBookings();
   }, []);
 
-  // Filter bookings based on active tab
+  useEffect(() => {
+    if (!cancelModalOpen) {
+      if (cancelDialogWasOpenRef.current) {
+        cancelDialogWasOpenRef.current = false;
+        restoreDialogFocus(cancelTriggerRef.current, pageHeadingRef.current);
+      }
+      return undefined;
+    }
+
+    cancelDialogWasOpenRef.current = true;
+    cancelCloseBtnRef.current?.focus();
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape' && !cancelling) {
+        event.preventDefault();
+        setCancelModalOpen(false);
+        return;
+      }
+      trapDialogFocusOnKeyDown(event, cancelDialogRef.current);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [cancelModalOpen, cancelling]);
+
+  const handleCloseCancelDialog = () => {
+    if (cancelling) return;
+    setCancelModalOpen(false);
+  };
+
+  // Filter bookings using combined departureDate + departureTime
   const now = new Date();
+  const getDepartureMoment = (booking) =>
+    combineLocalTripDateTime(booking.tripId?.departureDate, booking.tripId?.departureTime) ||
+    new Date(booking.createdAt);
+
+  const isBookingCancellable = (booking) => {
+    if (booking.bookingStatus !== 'confirmed') return false;
+    if (booking.tripId?.status && booking.tripId.status !== 'scheduled') return false;
+    const depMoment = getDepartureMoment(booking);
+    return depMoment > now;
+  };
+
   const upcomingBookings = bookings.filter((b) => {
     if (b.bookingStatus === 'cancelled') return false;
-    const depDate = new Date(b.tripId?.departureDate || b.createdAt);
-    return depDate >= now;
+    if (b.tripId?.status === 'completed') return false;
+    return getDepartureMoment(b) >= now;
   });
 
   const pastBookings = bookings.filter((b) => {
     if (b.bookingStatus === 'cancelled') return false;
-    const depDate = new Date(b.tripId?.departureDate || b.createdAt);
-    return depDate < now;
+    if (b.tripId?.status === 'completed') return true;
+    return getDepartureMoment(b) < now;
   });
 
   const cancelledBookings = bookings.filter((b) => b.bookingStatus === 'cancelled');
@@ -66,10 +114,12 @@ export default function MyBookingsPage() {
       : cancelledBookings;
 
   // Open Cancellation Modal and Fetch Estimate
-  const handleOpenCancelModal = async (booking) => {
+  const handleOpenCancelModal = async (booking, event) => {
+    cancelTriggerRef.current = event?.currentTarget || null;
     setSelectedBooking(booking);
     setRefundEstimate(null);
     setCancelSuccessMsg('');
+    setModalError('');
     setCancelModalOpen(true);
 
     try {
@@ -78,7 +128,7 @@ export default function MyBookingsPage() {
         setRefundEstimate(res.data.data.estimate);
       }
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to calculate refund preview.');
+      setModalError(err.response?.data?.message || 'Failed to calculate refund preview.');
     }
   };
 
@@ -86,7 +136,7 @@ export default function MyBookingsPage() {
   const handleConfirmCancel = async () => {
     if (!selectedBooking) return;
     setCancelling(true);
-    setError('');
+    setModalError('');
 
     try {
       const res = await api.post('/cancellations', {
@@ -98,7 +148,7 @@ export default function MyBookingsPage() {
         const refundAmount = res.data.data.cancellation.refundAmount || 0;
         setCancelSuccessMsg(
           refundAmount > 0
-            ? `Ticket cancelled. Simulated refund of ₹${refundAmount} was processed.`
+            ? `Ticket cancelled. Simulated refund record of ₹${refundAmount} was created.`
             : 'Ticket cancelled. No refund is due under the cancellation policy.'
         );
         // Refresh bookings
@@ -109,7 +159,7 @@ export default function MyBookingsPage() {
         }, 1500);
       }
     } catch (err) {
-      setError(err.response?.data?.message || 'Cancellation failed. Please try again.');
+      setModalError(err.response?.data?.message || 'Cancellation failed. Please try again.');
     } finally {
       setCancelling(false);
     }
@@ -122,7 +172,11 @@ export default function MyBookingsPage() {
       <main className="container" style={{ padding: '2.5rem 1.5rem', flex: 1, maxWidth: '980px' }}>
         {/* Title */}
         <div style={{ marginBottom: '2rem' }}>
-          <h1 style={{ fontSize: '1.8rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+          <h1
+            ref={pageHeadingRef}
+            tabIndex={-1}
+            style={{ fontSize: '1.8rem', fontWeight: 700, color: 'var(--color-text-primary)' }}
+          >
             My Bookings & Travel Passes
           </h1>
           <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.9rem', marginTop: '0.25rem' }}>
@@ -195,9 +249,9 @@ export default function MyBookingsPage() {
             }}
           >
             <div style={{ fontSize: '3rem', marginBottom: '1rem' }}>🚌</div>
-            <h3 style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--color-text-primary)', marginBottom: '0.5rem' }}>
+            <h2 style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--color-text-primary)', marginBottom: '0.5rem' }}>
               No {activeTab} trips found
-            </h3>
+            </h2>
             <p style={{ color: 'var(--color-text-secondary)', maxWidth: '400px', margin: '0 auto 1.5rem', fontSize: '0.9rem' }}>
               {activeTab === 'upcoming'
                 ? "You don't have any upcoming trips scheduled. Book your next bus journey now!"
@@ -325,14 +379,22 @@ export default function MyBookingsPage() {
                   <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem' }}>
                     <div style={{ textAlign: 'right' }}>
                       <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
-                        {booking.bookingStatus === 'cancelled' ? 'Refund Credited' : 'Total Fare'}
+                        {booking.bookingStatus === 'cancelled' ? 'Refund Record' : 'Total Fare'}
                       </span>
                       <div style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--color-accent-light)' }}>
                         ₹{booking.bookingStatus === 'cancelled' ? (booking.cancellation?.refundAmount || 0) : booking.totalAmount}
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', gap: '0.5rem' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                      <Link
+                        to={`/bookings/${booking._id}/journey`}
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: '0.45rem 0.85rem', fontSize: '0.8rem' }}
+                      >
+                        Journey Companion
+                      </Link>
+
                       <Link
                         to={`/booking/confirmation/${booking._id}`}
                         className="btn btn-secondary btn-sm"
@@ -341,10 +403,27 @@ export default function MyBookingsPage() {
                         View Ticket
                       </Link>
 
-                      {booking.bookingStatus === 'confirmed' && (
+                      {(() => {
+                        const foodEligibility = getBookingFoodEligibility(booking);
+                        const canPreorder =
+                          activeTab === 'upcoming' &&
+                          foodEligibility.canCheckOptions &&
+                          foodEligibility.advisoryEnabled === true;
+                        return (
+                          <Link
+                            to={`/bookings/${booking._id}/food`}
+                            className={`btn btn-sm ${canPreorder ? 'btn-primary' : 'btn-secondary'}`}
+                            style={{ padding: '0.45rem 0.85rem', fontSize: '0.8rem' }}
+                          >
+                            {canPreorder ? 'Pre-Order Food' : 'Food Orders'}
+                          </Link>
+                        );
+                      })()}
+
+                      {isBookingCancellable(booking) && (
                         <button
                           type="button"
-                          onClick={() => handleOpenCancelModal(booking)}
+                          onClick={(event) => handleOpenCancelModal(booking, event)}
                           className="btn btn-secondary btn-sm"
                           style={{
                             padding: '0.45rem 0.85rem',
@@ -367,6 +446,9 @@ export default function MyBookingsPage() {
         {/* ─── CANCELLATION & REFUND MODAL ─── */}
         {cancelModalOpen && selectedBooking && (
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cancel-modal-title"
             style={{
               position: 'fixed',
               inset: 0,
@@ -380,6 +462,8 @@ export default function MyBookingsPage() {
             }}
           >
             <div
+              ref={cancelDialogRef}
+              tabIndex={-1}
               style={{
                 background: 'var(--color-bg-secondary)',
                 border: '1px solid var(--color-border)',
@@ -393,16 +477,25 @@ export default function MyBookingsPage() {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                   <AlertTriangle size={20} color="#f87171" />
-                  <h3 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Cancel Ticket</h3>
+                  <h2 id="cancel-modal-title" style={{ fontSize: '1.25rem', fontWeight: 700 }}>Cancel Ticket</h2>
                 </div>
                 <button
+                  ref={cancelCloseBtnRef}
                   type="button"
-                  onClick={() => setCancelModalOpen(false)}
+                  disabled={cancelling}
+                  aria-label="Close cancellation dialog"
+                  onClick={handleCloseCancelDialog}
                   style={{ background: 'none', border: 'none', color: 'var(--color-text-secondary)', cursor: 'pointer' }}
                 >
                   <X size={20} />
                 </button>
               </div>
+
+              {modalError && (
+                <div role="alert" style={{ marginBottom: '1rem', padding: '0.75rem 1rem', borderRadius: '8px', background: 'rgba(192, 57, 43, 0.15)', color: '#f87171', fontSize: '0.85rem' }}>
+                  {modalError}
+                </div>
+              )}
 
               {cancelSuccessMsg ? (
                 <div style={{ textAlign: 'center', padding: '1.5rem 0' }}>
@@ -454,22 +547,23 @@ export default function MyBookingsPage() {
                           marginTop: '0.5rem',
                         }}
                       >
-                        <span>Refund Payable</span>
+                        <span>Simulated Refund Record</span>
                         <span>₹{refundEstimate.refundAmount}</span>
                       </div>
                     </div>
-                  ) : (
+                  ) : !modalError ? (
                     <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--color-text-muted)', fontSize: '0.85rem' }}>
                       Calculating refund policy...
                     </div>
-                  )}
+                  ) : null}
 
                   {/* Reason for cancellation */}
                   <div style={{ marginBottom: '1.5rem' }}>
-                    <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--color-text-secondary)', marginBottom: '0.35rem' }}>
+                    <label htmlFor="cancel-reason-select" style={{ display: 'block', fontSize: '0.8rem', color: 'var(--color-text-secondary)', marginBottom: '0.35rem' }}>
                       Reason for Cancellation
                     </label>
                     <select
+                      id="cancel-reason-select"
                       value={cancelReason}
                       onChange={(e) => setCancelReason(e.target.value)}
                       style={{
@@ -495,14 +589,14 @@ export default function MyBookingsPage() {
                     <button
                       type="button"
                       disabled={cancelling}
-                      onClick={() => setCancelModalOpen(false)}
+                      onClick={handleCloseCancelDialog}
                       className="btn btn-secondary btn-sm"
                     >
                       Keep Ticket
                     </button>
                     <button
                       type="button"
-                      disabled={cancelling}
+                      disabled={cancelling || Boolean(modalError && !refundEstimate)}
                       onClick={handleConfirmCancel}
                       className="btn btn-primary btn-sm"
                       style={{ background: '#c0392b', borderColor: '#e74c3c' }}

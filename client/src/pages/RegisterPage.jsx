@@ -179,7 +179,6 @@ export default function RegisterPage() {
                   borderRadius: '8px',
                   color: 'var(--color-text-primary)',
                   fontSize: '0.9rem',
-                  outline: 'none',
                 }}
               />
             </div>
@@ -218,7 +217,6 @@ export default function RegisterPage() {
                   borderRadius: '8px',
                   color: 'var(--color-text-primary)',
                   fontSize: '0.9rem',
-                  outline: 'none',
                 }}
               />
             </div>
@@ -258,7 +256,6 @@ export default function RegisterPage() {
                   borderRadius: '8px',
                   color: 'var(--color-text-primary)',
                   fontSize: '0.9rem',
-                  outline: 'none',
                 }}
               />
             </div>
@@ -298,7 +295,6 @@ export default function RegisterPage() {
                   borderRadius: '8px',
                   color: 'var(--color-text-primary)',
                   fontSize: '0.9rem',
-                  outline: 'none',
                 }}
               />
             </div>

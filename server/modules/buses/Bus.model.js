@@ -131,7 +131,6 @@ const busSchema = new mongoose.Schema(
 );
 
 // ─── Indexes ─────────────────────────────────────────────────────
-busSchema.index({ busNumber: 1 });
 busSchema.index({ operatorId: 1, status: 1 });
 
 module.exports = mongoose.model('Bus', busSchema);

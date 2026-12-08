@@ -1,6 +1,9 @@
-﻿const express = require('express');
+const express = require('express');
 const router = express.Router();
 const {
+  initiateBooking,
+  confirmBooking,
+  recoverFailedBookingRefund,
   createBooking,
   getBookingById,
   getBookingByPNR,
@@ -42,6 +45,52 @@ router.get('/pnr/:pnr', getBookingByPNR);
 // All subsequent booking routes require authentication
 router.use(protect);
 router.use(requireOperatorCompany);
+
+/**
+ * @swagger
+ * /bookings/initiate:
+ *   post:
+ *     summary: Initiate a pending booking with atomic seat locks prior to payment
+ *     tags: [Bookings]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       201:
+ *         description: Pending booking initiated
+ *       409:
+ *         description: Seat conflict
+ */
+router.post('/initiate', initiateBooking);
+
+/**
+ * @swagger
+ * /bookings/{id}/confirm:
+ *   post:
+ *     summary: Confirm a pending booking after verified payment capture
+ *     tags: [Bookings]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Booking confirmed
+ *       409:
+ *         description: Seat claim conflict with payment reconciliation state
+ */
+router.post('/:id/confirm', confirmBooking);
+
+/**
+ * @swagger
+ * /bookings/{id}/recover-refund:
+ *   post:
+ *     summary: Initiate refund reconciliation for a failed booking with captured payment
+ *     tags: [Bookings]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Reconciliation updated
+ */
+router.post('/:id/recover-refund', recoverFailedBookingRefund);
 
 /**
  * @swagger

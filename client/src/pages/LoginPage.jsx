@@ -32,10 +32,17 @@ export default function LoginPage() {
           navigate(from === '/login' ? '/' : from);
         }
       } else {
-        setError(res.message || 'Invalid credentials');
+        setError('Invalid email or password.');
       }
     } catch (err) {
-      setError(err.response?.data?.message || 'Login failed. Please check your credentials.');
+      const status = err.response?.status;
+      if (!err.response || status === 502 || status === 503 || status >= 500) {
+        setError('Sign-in is temporarily unavailable. Please try again shortly.');
+      } else if (status === 401) {
+        setError('Invalid email or password.');
+      } else {
+        setError('Unable to sign in. Check your details and try again.');
+      }
     } finally {
       setLoading(false);
     }
@@ -211,7 +218,6 @@ export default function LoginPage() {
                   borderRadius: '8px',
                   color: 'var(--color-text-primary)',
                   fontSize: '0.9rem',
-                  outline: 'none',
                 }}
               />
             </div>
@@ -249,7 +255,6 @@ export default function LoginPage() {
                   borderRadius: '8px',
                   color: 'var(--color-text-primary)',
                   fontSize: '0.9rem',
-                  outline: 'none',
                 }}
               />
             </div>

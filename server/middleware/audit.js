@@ -24,12 +24,14 @@ const logAuditAction = async ({
       entityType,
       entityId: entityId ? String(entityId) : null,
       details,
-      ipAddress: req ? (req.headers['x-forwarded-for'] || req.socket.remoteAddress || req.ip) : null,
-      userAgent: req ? req.headers['user-agent'] : null,
+      ipAddress: req ? (req.ip || req.socket?.remoteAddress || null) : null,
+      userAgent: req ? req.headers?.['user-agent'] : null,
       timestamp: new Date(),
     });
+    return true;
   } catch (err) {
     console.error(`AuditLog writing failed (${err?.name || 'Error'}).`);
+    return false;
   }
 };
 

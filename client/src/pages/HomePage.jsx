@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bus, Shield, Clock, Star, Zap, CheckCircle2, Award, Headphones, ArrowRight } from 'lucide-react';
+import { Shield, Clock, Zap, Award, ArrowRight } from 'lucide-react';
 import Navbar from '../components/layout/Navbar';
 import Footer from '../components/layout/Footer';
 import SearchWidget from '../components/booking/SearchWidget';
 import PNRLookup from '../components/booking/PNRLookup';
 import api from '../services/api';
+import { formatLocalDateLabel } from '../utils/localDate';
 
 const formatDuration = (minutes) => {
   if (!Number.isFinite(minutes) || minutes <= 0) return 'Duration unavailable';
@@ -15,10 +16,8 @@ const formatDuration = (minutes) => {
 };
 
 const formatTripDate = (dateValue) => {
-  if (typeof dateValue !== 'string') return 'Date unavailable';
-  const [, month, day] = dateValue.slice(0, 10).split('-');
-  const monthName = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(month) - 1];
-  return monthName ? `${Number(day)} ${monthName}` : 'Date unavailable';
+  const formatted = formatLocalDateLabel(dateValue, 'en-IN', { day: 'numeric', month: 'short' });
+  return formatted || 'Date unavailable';
 };
 
 export default function HomePage() {

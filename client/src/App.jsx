@@ -9,8 +9,15 @@ import SearchPage from './pages/customer/SearchPage.jsx';
 import SeatSelectionPage from './pages/customer/SeatSelectionPage.jsx';
 import CheckoutPage from './pages/customer/CheckoutPage.jsx';
 import BookingConfirmationPage from './pages/customer/BookingConfirmationPage.jsx';
+import JourneyCompanionPage from './pages/customer/JourneyCompanionPage.jsx';
+import BookingFoodOrderPage from './pages/customer/BookingFoodOrderPage.jsx';
+import FoodOrderDetailsPage from './pages/customer/FoodOrderDetailsPage.jsx';
 import MyBookingsPage from './pages/customer/MyBookingsPage.jsx';
 import AdminDashboardPage from './pages/admin/AdminDashboardPage.jsx';
+import FoodManagementLandingPage from './pages/admin/FoodManagementLandingPage.jsx';
+import FoodCatalogPage from './pages/admin/FoodCatalogPage.jsx';
+import TripFoodConfigurationPage from './pages/admin/TripFoodConfigurationPage.jsx';
+import FoodOrdersOperationsPage from './pages/admin/FoodOrdersOperationsPage.jsx';
 import NotFoundPage from './pages/NotFoundPage.jsx';
 
 function App() {
@@ -43,6 +50,30 @@ function App() {
             }
           />
           <Route
+            path="/bookings/:bookingId/journey"
+            element={
+              <ProtectedRoute allowedRoles={['customer', 'admin', 'operator']}>
+                <JourneyCompanionPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/bookings/:bookingId/food"
+            element={
+              <ProtectedRoute allowedRoles={['customer', 'admin', 'operator']}>
+                <BookingFoodOrderPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/food-orders/:orderId"
+            element={
+              <ProtectedRoute allowedRoles={['customer', 'admin', 'operator']}>
+                <FoodOrderDetailsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/my-bookings"
             element={
               <ProtectedRoute allowedRoles={['customer', 'admin', 'operator']}>
@@ -65,6 +96,46 @@ function App() {
             element={
               <ProtectedRoute allowedRoles={['admin', 'operator']}>
                 <AdminDashboardPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/food"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'operator']}>
+                <FoodManagementLandingPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/food/catalog"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'operator']}>
+                <FoodCatalogPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/food/trips"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'operator']}>
+                <TripFoodConfigurationPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/food/orders"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'operator']}>
+                <FoodOrdersOperationsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/food/*"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'operator']}>
+                <FoodManagementLandingPage unavailableSubroute />
               </ProtectedRoute>
             }
           />

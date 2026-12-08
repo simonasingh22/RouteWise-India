@@ -110,6 +110,8 @@ Configure these variables in the deployment platform's secret/environment settin
 
 `PORT`, `JWT_EXPIRES_IN`, and `JWT_COOKIE_EXPIRES_IN` can be set as needed. The browser uses credentialed requests, so serve both frontend and backend over HTTPS and configure `CLIENT_URL` to exactly match the frontend origin. Use `/api/health` for process liveness and `/api/ready` for deployment readiness; readiness returns HTTP 503 until MongoDB is connected. The API does not expose database host details in either response.
 
+For unsafe requests without a Bearer token, the API validates any `Origin` or `Referer` against `CLIENT_URL` and rejects cookie-authenticated requests with neither header. Non-browser API clients should authenticate with a Bearer token.
+
 The seed command is for local/demo data. Do not run it against a production database without reviewing the seed records and arranging secure administrator credentials. The production payment flow remains test-mode only, and refunds are simulated.
 
 No provider account, deployment target, production MongoDB connection, or deployment credentials are configured in this checkout, so no external deployment has been performed.

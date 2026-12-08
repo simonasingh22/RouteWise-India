@@ -4,10 +4,11 @@ const Booking = require('../bookings/Booking.model');
 const Payment = require('../payments/Payment.model');
 const Trip = require('../trips/Trip.model');
 const Seat = require('../seats/Seat.model');
-const Operator = require('../operators/Operator.model');
 const { AppError, asyncHandler, sendSuccess } = require('../../utils/helpers');
 const { logAuditAction } = require('../../middleware/audit');
 const { assertCanManageBooking } = require('../../utils/bookingAuthorization');
+const { combineDepartureDateTime } = require('../../utils/dateTime');
+const { syncFoodOrdersForBookingCancellation } = require('../food/foodOrderSync.service');
 const {
   getOperatorTripPairs,
   getOperatorBookingFilter,
@@ -17,9 +18,7 @@ const {
  * Helper to compute refund according to operator policy and hours left
  */
 const evaluateCancellationPolicy = (departureDate, departureTime, policy, totalAmount) => {
-  const [hours, minutes] = (departureTime || '00:00').split(':').map(Number);
-  const departureDateTime = new Date(departureDate);
-  departureDateTime.setHours(hours, minutes, 0, 0);
+  const departureDateTime = combineDepartureDateTime(departureDate, departureTime);
 
   const now = new Date();
   const diffMs = departureDateTime.getTime() - now.getTime();
@@ -68,6 +67,7 @@ const evaluateCancellationPolicy = (departureDate, departureTime, policy, totalA
 
   return {
     hoursBeforeDeparture: Math.max(0, Math.round(hoursBefore * 10) / 10),
+    isPastDeparture: diffMs <= 0,
     refundPercentage: refundPercent,
     cancellationCharge,
     refundAmount,
@@ -241,6 +241,21 @@ const processPendingRefund = async (booking, cancellation, payment) => {
   throw new AppError('Refund state changed while cancellation was processing. Retry safely.', 409);
 };
 
+const assertTripEligibleForCancellation = (trip, policyEvaluation) => {
+  if (!trip) {
+    throw new AppError('Associated trip could not be found.', 404);
+  }
+  if (trip.status && ['in-transit', 'completed', 'cancelled'].includes(trip.status)) {
+    throw new AppError(
+      'Cannot cancel a booking for a trip that is already in transit, completed, or cancelled.',
+      409
+    );
+  }
+  if (policyEvaluation.isPastDeparture) {
+    throw new AppError('Cannot cancel a booking after the scheduled departure time has passed.', 409);
+  }
+};
+
 /**
  * @desc    Preview refund calculation before user confirms
  * @route   GET /api/cancellations/estimate/:bookingId
@@ -264,6 +279,9 @@ const estimateRefund = asyncHandler(async (req, res, next) => {
   if (booking.bookingStatus === 'cancelled') {
     return next(new AppError('This booking has already been cancelled.', 400));
   }
+  if (booking.bookingStatus !== 'confirmed') {
+    return next(new AppError('Only confirmed bookings can be cancelled.', 409));
+  }
 
   const trip = booking.tripId;
   const operator = booking.operatorId;
@@ -274,6 +292,12 @@ const estimateRefund = asyncHandler(async (req, res, next) => {
     operator?.cancellationPolicy,
     booking.totalAmount
   );
+
+  try {
+    assertTripEligibleForCancellation(trip, estimate);
+  } catch (error) {
+    return next(error);
+  }
 
   sendSuccess(res, 200, 'Cancellation refund estimate calculated.', {
     bookingId: booking._id,
@@ -316,11 +340,21 @@ const cancelBooking = asyncHandler(async (req, res, next) => {
   let payment = null;
 
   if (cancellation?.processingStatus === 'completed' && booking.bookingStatus === 'cancelled') {
-    return sendSuccess(res, 200, 'Booking cancellation already processed.', {
-      cancellation,
-      booking,
-      duplicate: true,
-    });
+    const foodOrderSync = await syncFoodOrdersForBookingCancellation({ booking, cancellation, req });
+    const hasSyncFailure = ['failed', 'partial_failure'].includes(foodOrderSync.status);
+    return sendSuccess(
+      res,
+      200,
+      hasSyncFailure
+        ? 'Booking cancellation already processed, but food order synchronization had failures and needs retry.'
+        : 'Booking cancellation already processed.',
+      {
+        cancellation,
+        booking,
+        duplicate: true,
+        foodOrderSync,
+      }
+    );
   }
 
   if (!cancellation) {
@@ -334,6 +368,12 @@ const cancelBooking = asyncHandler(async (req, res, next) => {
       operator?.cancellationPolicy,
       booking.totalAmount
     );
+    try {
+      assertTripEligibleForCancellation(trip, policy);
+    } catch (error) {
+      return next(error);
+    }
+
     payment = await findLinkedPayment(booking, booking.paymentId);
     if (
       (payment && (
@@ -385,11 +425,21 @@ const cancelBooking = asyncHandler(async (req, res, next) => {
   }
 
   if (booking.bookingStatus === 'cancelled' && cancellation.processingStatus === 'completed') {
-    return sendSuccess(res, 200, 'Booking cancellation already processed.', {
-      cancellation,
-      booking,
-      duplicate: true,
-    });
+    const foodOrderSync = await syncFoodOrdersForBookingCancellation({ booking, cancellation, req });
+    const hasSyncFailure = ['failed', 'partial_failure'].includes(foodOrderSync.status);
+    return sendSuccess(
+      res,
+      200,
+      hasSyncFailure
+        ? 'Booking cancellation already processed, but food order synchronization had failures and needs retry.'
+        : 'Booking cancellation already processed.',
+      {
+        cancellation,
+        booking,
+        duplicate: true,
+        foodOrderSync,
+      }
+    );
   }
 
   if (cancellation.refundAmount > 0) {
@@ -515,10 +565,21 @@ const cancelBooking = asyncHandler(async (req, res, next) => {
     });
   }
 
-  sendSuccess(res, 200, 'Booking cancelled and seats released successfully.', {
-    cancellation,
-    booking,
-  });
+  const foodOrderSync = await syncFoodOrdersForBookingCancellation({ booking, cancellation, req });
+  const hasSyncFailure = ['failed', 'partial_failure'].includes(foodOrderSync.status);
+
+  sendSuccess(
+    res,
+    200,
+    hasSyncFailure
+      ? 'Booking cancelled and seats released, but food order synchronization had failures and needs retry.'
+      : 'Booking cancelled and seats released successfully.',
+    {
+      cancellation,
+      booking,
+      foodOrderSync,
+    }
+  );
 });
 
 /**

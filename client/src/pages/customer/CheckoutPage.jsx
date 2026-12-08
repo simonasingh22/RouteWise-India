@@ -1,70 +1,89 @@
 import { useState, useEffect, useRef } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
-import { Bus, Clock, ShieldCheck, User, Mail, Phone, CreditCard, AlertCircle, CheckCircle2, Zap } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Clock, ShieldCheck, CreditCard, AlertCircle, Zap, ArrowLeft } from 'lucide-react';
 import Navbar from '../../components/layout/Navbar';
 import Footer from '../../components/layout/Footer';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
 
+const readInitialCheckout = () => {
+  try {
+    const raw = sessionStorage.getItem('bb_checkout_session');
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+};
+
 export default function CheckoutPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
 
-  const [checkoutData, setCheckoutData] = useState(null);
-  const [timeLeft, setTimeLeft] = useState(600); // 10 minutes
+  const [checkoutData] = useState(readInitialCheckout);
+  const [timeLeft, setTimeLeft] = useState(() => {
+    if (!checkoutData?.lockExpiresAt) return 600;
+    return Math.max(0, Math.floor((new Date(checkoutData.lockExpiresAt).getTime() - Date.now()) / 1000));
+  });
   const [submitting, setSubmitting] = useState(false);
-  const [paymentMode, setPaymentMode] = useState('simulation'); // 'razorpay' | 'simulation'
+  const [paymentCapabilities, setPaymentCapabilities] = useState({
+    razorpayEnabled: false,
+    simulationEnabled: import.meta.env.DEV,
+  });
+  const [paymentMode, setPaymentMode] = useState(import.meta.env.DEV ? 'simulation' : 'razorpay');
   const [error, setError] = useState('');
+  const [reconciliationInfo, setReconciliationInfo] = useState(null);
+  const [recoveringRefund, setRecoveringRefund] = useState(false);
   const paymentAttemptRef = useRef(null);
 
-  // Passenger entries state
-  const [passengers, setPassengers] = useState([]);
-  const [contactEmail, setContactEmail] = useState('');
-  const [contactPhone, setContactPhone] = useState('');
+  const [passengers, setPassengers] = useState(() => {
+    if (!checkoutData?.selectedSeats) return [];
+    return checkoutData.selectedSeats.map((s, idx) => ({
+      seatNumber: s.seatNumber,
+      name: idx === 0 && user ? user.name : '',
+      age: '',
+      gender: 'male',
+      fare: s.fare,
+    }));
+  });
+  const [contactEmail, setContactEmail] = useState(() => user?.email || '');
+  const [contactPhone, setContactPhone] = useState(() => user?.phone || '');
 
-  // Load checkout session from storage
   useEffect(() => {
-    const raw = sessionStorage.getItem('bb_checkout_session');
-    if (!raw) {
-      navigate('/search');
-      return;
+    if (!checkoutData) {
+      navigate('/search', { replace: true });
     }
+  }, [checkoutData, navigate]);
 
-    try {
-      const parsed = JSON.parse(raw);
-      setCheckoutData(parsed);
-
-      // Initialize passenger rows
-      const initialPassengers = parsed.selectedSeats.map((s, idx) => ({
-        seatNumber: s.seatNumber,
-        name: idx === 0 && user ? user.name : '',
-        age: '',
-        gender: 'male',
-        fare: s.fare,
-      }));
-      setPassengers(initialPassengers);
-
-      setContactEmail(user?.email || '');
-      setContactPhone(user?.phone || '');
-
-      // Calculate initial timer from lockExpiresAt
-      if (parsed.lockExpiresAt) {
-        const remaining = Math.max(
-          0,
-          Math.floor((new Date(parsed.lockExpiresAt).getTime() - Date.now()) / 1000)
-        );
-        setTimeLeft(remaining);
-      }
-    } catch {
-      navigate('/search');
-    }
-  }, [navigate, user]);
+  useEffect(() => {
+    let active = true;
+    api.get('/payments/config')
+      .then((res) => {
+        if (!active || !res.data?.success) return;
+        const caps = res.data.data;
+        setPaymentCapabilities(caps);
+        if (!caps.simulationEnabled) {
+          setPaymentMode('razorpay');
+        } else if (!caps.razorpayEnabled) {
+          setPaymentMode('simulation');
+        }
+      })
+      .catch(() => {
+        // Keep safe defaults if config probe fails
+      });
+    return () => { active = false; };
+  }, []);
 
   // Load Razorpay script dynamically if user chooses standard checkout
   const loadRazorpayScript = () => {
     return new Promise((resolve) => {
       if (window.Razorpay) {
         resolve(true);
+        return;
+      }
+      const existingScript = document.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+      if (existingScript) {
+        existingScript.addEventListener('load', () => resolve(true), { once: true });
+        existingScript.addEventListener('error', () => resolve(false), { once: true });
         return;
       }
       const script = document.createElement('script');
@@ -75,22 +94,17 @@ export default function CheckoutPage() {
     });
   };
 
-  // Countdown timer effect
+  const isLockExpired = timeLeft <= 0;
+
+  // Countdown timer effect (single interval until expiry instead of recreating every second)
   useEffect(() => {
-    if (timeLeft <= 0) return;
+    if (isLockExpired) return undefined;
     const timer = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          setError('Seat reservation expired. Please select your seats again.');
-          return 0;
-        }
-        return prev - 1;
-      });
+      setTimeLeft((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [timeLeft]);
+  }, [isLockExpired]);
 
   const formatTimer = (seconds) => {
     const mins = Math.floor(seconds / 60);
@@ -104,17 +118,102 @@ export default function CheckoutPage() {
     setPassengers(updated);
   };
 
-  // Process Booking with Razorpay or Instant Simulation
+  const handleReleaseAndGoBack = async () => {
+    if (!checkoutData) return;
+    try {
+      await api.post('/seats/release', {
+        tripId: checkoutData.trip._id,
+        seatNumbers: checkoutData.selectedSeats.map((s) => s.seatNumber),
+      });
+    } catch {
+      // Best-effort release
+    } finally {
+      sessionStorage.removeItem('bb_checkout_session');
+      sessionStorage.removeItem('bb_payment_attempt');
+      paymentAttemptRef.current = null;
+      navigate(`/trips/${checkoutData.trip._id}/seats`);
+    }
+  };
+
+  const handleRecoverRefund = async () => {
+    if (!reconciliationInfo?.bookingId) return;
+    setRecoveringRefund(true);
+    setError('');
+    try {
+      const res = await api.post(`/bookings/${reconciliationInfo.bookingId}/recover-refund`);
+      if (res.data?.success) {
+        setReconciliationInfo((prev) => ({
+          ...prev,
+          status: res.data.data.reconciliation?.status || 'resolved',
+          message: res.data.message,
+        }));
+        sessionStorage.removeItem('bb_checkout_session');
+        sessionStorage.removeItem('bb_payment_attempt');
+        paymentAttemptRef.current = null;
+      }
+    } catch (err) {
+      setError(err.response?.data?.message || 'Unable to process refund reconciliation right now.');
+    } finally {
+      setRecoveringRefund(false);
+    }
+  };
+
+  const completeBooking = async ({
+    bookingId,
+    pnr,
+    razorpayOrderId,
+    razorpayPaymentId,
+    razorpaySignature,
+  }) => {
+    try {
+      await api.post('/payments/verify', {
+        razorpayOrderId,
+        razorpayPaymentId,
+        razorpaySignature,
+        bookingId,
+        isSimulation: !razorpaySignature,
+      });
+
+      const confirmRes = await api.post(`/bookings/${bookingId}/confirm`, {
+        razorpayOrderId,
+        razorpayPaymentId,
+      });
+
+      if (confirmRes.data?.success) {
+        const confirmedBooking = confirmRes.data.data.booking;
+        sessionStorage.removeItem('bb_checkout_session');
+        sessionStorage.removeItem('bb_payment_attempt');
+        paymentAttemptRef.current = null;
+        navigate(`/booking/confirmation/${confirmedBooking._id}`);
+      }
+    } catch (err) {
+      const status = err.response?.status;
+      const msg = err.response?.data?.message || 'Booking confirmation failed. Please try again.';
+      if (status === 409 && bookingId && msg.toLowerCase().includes('reconciliation')) {
+        setReconciliationInfo({
+          bookingId,
+          pnr,
+          status: 'refund_required',
+          message: msg,
+        });
+      }
+      setError(msg);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Booking-first payment flow: initiate pending booking -> create payment order -> verify -> confirm
   const handlePayment = async (e) => {
     e.preventDefault();
     setError('');
+    setReconciliationInfo(null);
 
     if (timeLeft <= 0) {
       setError('Seat reservation expired. Please return to seat selection.');
       return;
     }
 
-    // Validate Passenger details
     for (const p of passengers) {
       if (!p.name || p.name.trim().length < 2) {
         setError(`Please enter a valid name for passenger in seat ${p.seatNumber}.`);
@@ -126,14 +225,16 @@ export default function CheckoutPage() {
       }
     }
 
-    if (!contactEmail || !contactPhone) {
-      setError('Please provide contact email and phone number.');
+    if (!contactEmail || !contactPhone || !/^[6-9]\d{9}$/.test(contactPhone.trim())) {
+      setError('Please provide a valid contact email and 10-digit Indian mobile number.');
       return;
     }
 
     setSubmitting(true);
 
     try {
+      const gateway = paymentMode === 'razorpay' ? 'razorpay' : 'test_simulation';
+      const attemptScope = `${checkoutData.trip._id}:${passengers.map((p) => p.seatNumber).sort().join(',')}:${gateway}`;
       const storedAttempt = paymentAttemptRef.current || (() => {
         try {
           return JSON.parse(sessionStorage.getItem('bb_payment_attempt') || 'null');
@@ -141,18 +242,54 @@ export default function CheckoutPage() {
           return null;
         }
       })();
-      const gateway = paymentMode === 'razorpay' ? 'razorpay' : 'test_simulation';
-      const idempotencyKey = storedAttempt?.gateway === gateway && storedAttempt?.key
-        ? storedAttempt.key
-        : window.crypto.randomUUID();
-      paymentAttemptRef.current = { gateway, key: idempotencyKey };
+
+      const reuseAttempt = storedAttempt?.scope === attemptScope && storedAttempt?.key;
+      const idempotencyKey = reuseAttempt ? storedAttempt.key : window.crypto.randomUUID();
+      let pendingBookingId = reuseAttempt ? storedAttempt.bookingId : null;
+      let pendingPnr = reuseAttempt ? storedAttempt.pnr : null;
+
+      if (!pendingBookingId) {
+        const initRes = await api.post('/bookings/initiate', {
+          tripId: checkoutData.trip._id,
+          passengers,
+          boardingPoint: checkoutData.selectedBoarding,
+          droppingPoint: checkoutData.selectedDropping,
+          contactDetails: {
+            email: contactEmail.trim().toLowerCase(),
+            phone: contactPhone.trim(),
+          },
+          idempotencyKey,
+        });
+        const initiatedBooking = initRes.data?.data?.booking;
+        if (!initiatedBooking?._id) {
+          throw new Error('Could not initialize pending booking.');
+        }
+        pendingBookingId = initiatedBooking._id;
+        pendingPnr = initiatedBooking.pnr;
+        if (initRes.data?.data?.lockExpiresAt) {
+          const remaining = Math.max(
+            0,
+            Math.floor((new Date(initRes.data.data.lockExpiresAt).getTime() - Date.now()) / 1000)
+          );
+          setTimeLeft(remaining);
+        }
+      }
+
+      paymentAttemptRef.current = {
+        scope: attemptScope,
+        gateway,
+        key: idempotencyKey,
+        bookingId: pendingBookingId,
+        pnr: pendingPnr,
+      };
       sessionStorage.setItem('bb_payment_attempt', JSON.stringify(paymentAttemptRef.current));
+
       const totalAmount =
         checkoutData.selectedSeats.reduce((acc, s) => acc + s.fare, 0) +
         Math.round(checkoutData.selectedSeats.reduce((acc, s) => acc + s.fare, 0) * 0.05);
 
-      // Create Razorpay Order
       const orderRes = await api.post('/payments/create-order', {
+        bookingId: pendingBookingId,
         amount: totalAmount,
         currency: 'INR',
         gateway,
@@ -165,7 +302,6 @@ export default function CheckoutPage() {
         throw new Error('Payment order could not be confirmed. Please retry.');
       }
 
-      // Handle standard Razorpay modal if chosen and key available
       if (gateway === 'razorpay') {
         const razorpayKey = orderData.keyId;
         if (!razorpayKey?.startsWith('rzp_test_') || razorpayKey === 'rzp_test_placeholder') {
@@ -176,26 +312,33 @@ export default function CheckoutPage() {
           throw new Error('Razorpay Checkout could not be loaded. Please retry.');
         }
         const options = {
-            key: razorpayKey,
-            amount: orderData.amount,
-            currency: 'INR',
-            name: checkoutData.trip.operatorId?.name || 'BusBooking System',
-            description: `Bus Booking - ${checkoutData.trip.routeId?.sourceCity} to ${checkoutData.trip.routeId?.destinationCity}`,
-            order_id: orderId,
-            handler: async function (response) {
-              await completeBooking({
-                razorpayOrderId: response.razorpay_order_id,
-                razorpayPaymentId: response.razorpay_payment_id,
-                razorpaySignature: response.razorpay_signature,
-                idempotencyKey,
-              });
+          key: razorpayKey,
+          amount: orderData.amount,
+          currency: 'INR',
+          name: checkoutData.trip.operatorId?.name || 'BusBooking System',
+          description: `Bus Booking - ${checkoutData.trip.routeId?.sourceCity} to ${checkoutData.trip.routeId?.destinationCity}`,
+          order_id: orderId,
+          handler: async function (response) {
+            await completeBooking({
+              bookingId: pendingBookingId,
+              pnr: pendingPnr,
+              razorpayOrderId: response.razorpay_order_id,
+              razorpayPaymentId: response.razorpay_payment_id,
+              razorpaySignature: response.razorpay_signature,
+            });
+          },
+          modal: {
+            ondismiss: () => {
+              setError('Razorpay checkout was cancelled. Your seats remain locked until the timer expires.');
+              setSubmitting(false);
             },
-            prefill: {
-              name: passengers[0]?.name || user?.name,
-              email: contactEmail,
-              contact: contactPhone,
-            },
-            theme: { color: '#2d6a4f' },
+          },
+          prefill: {
+            name: passengers[0]?.name || user?.name,
+            email: contactEmail,
+            contact: contactPhone,
+          },
+          theme: { color: '#2d6a4f' },
         };
 
         const rzp = new window.Razorpay(options);
@@ -204,69 +347,28 @@ export default function CheckoutPage() {
           setSubmitting(false);
         });
         rzp.open();
-        setSubmitting(false);
         return;
       }
 
-      // Explicit local test simulation; it is never used as a Razorpay fallback.
+      // Explicit local test simulation (development/test only)
       const simulatedPaymentId = `pay_sim_${window.crypto.randomUUID()}`;
       await completeBooking({
+        bookingId: pendingBookingId,
+        pnr: pendingPnr,
         razorpayOrderId: orderId,
         razorpayPaymentId: simulatedPaymentId,
-        idempotencyKey,
       });
     } catch (err) {
-      if (err.response?.status === 502) {
+      const status = err.response?.status;
+      if (status === 409 || status === 502) {
         sessionStorage.removeItem('bb_payment_attempt');
         paymentAttemptRef.current = null;
       }
       setError(
         err.response?.data?.message ||
+          err.message ||
           'Payment verification / booking failed. Please try again.'
       );
-      setSubmitting(false);
-    }
-  };
-
-  const completeBooking = async ({ razorpayOrderId, razorpayPaymentId, razorpaySignature, idempotencyKey }) => {
-    try {
-      await api.post('/payments/verify', {
-        razorpayOrderId,
-        razorpayPaymentId,
-        razorpaySignature,
-        isSimulation: !razorpaySignature,
-      });
-
-      const payload = {
-        tripId: checkoutData.trip._id,
-        passengers,
-        boardingPoint: checkoutData.selectedBoarding,
-        droppingPoint: checkoutData.selectedDropping,
-        contactDetails: {
-          email: contactEmail.trim().toLowerCase(),
-          phone: contactPhone.trim(),
-        },
-        idempotencyKey,
-        paymentMethod: 'razorpay',
-        razorpayOrderId,
-        razorpayPaymentId,
-      };
-
-      const res = await api.post('/bookings', payload);
-
-      if (res.data?.success) {
-        const booking = res.data.data.booking;
-        sessionStorage.removeItem('bb_checkout_session');
-        sessionStorage.removeItem('bb_payment_attempt');
-        paymentAttemptRef.current = null;
-        navigate(`/booking/confirmation/${booking._id}`);
-      }
-    } catch (err) {
-      setError(
-        err.response?.data?.message ||
-          'Booking assignment failed. Please contact support.'
-      );
-    } finally {
       setSubmitting(false);
     }
   };
@@ -277,11 +379,25 @@ export default function CheckoutPage() {
   const gstAmount = Math.round(totalBaseFare * 0.05);
   const totalAmount = totalBaseFare + gstAmount;
 
+  const displayError =
+    error || (isLockExpired && checkoutData ? 'Seat reservation expired. Please select your seats again.' : '');
+
   return (
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--color-bg-primary)' }}>
       <Navbar />
 
       <main className="container" style={{ padding: '2.5rem 1.5rem', flex: 1, maxWidth: '1020px' }}>
+        <div style={{ marginBottom: '1rem' }}>
+          <button
+            type="button"
+            onClick={handleReleaseAndGoBack}
+            className="btn btn-secondary btn-sm"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+          >
+            <ArrowLeft size={14} /> Change Seats
+          </button>
+        </div>
+
         {/* Countdown Timer Alert */}
         <div
           style={{
@@ -307,8 +423,9 @@ export default function CheckoutPage() {
           </div>
         </div>
 
-        {error && (
+        {displayError && (
           <div
+            role="alert"
             style={{
               background: 'rgba(239, 68, 68, 0.1)',
               border: '1px solid rgba(239, 68, 68, 0.3)',
@@ -322,7 +439,43 @@ export default function CheckoutPage() {
             }}
           >
             <AlertCircle size={18} />
-            <span>{error}</span>
+            <span>{displayError}</span>
+          </div>
+        )}
+
+        {reconciliationInfo && (
+          <div
+            style={{
+              background: 'rgba(201, 168, 76, 0.12)',
+              border: '1px solid rgba(201, 168, 76, 0.4)',
+              borderRadius: '12px',
+              padding: '1rem 1.25rem',
+              marginBottom: '1.5rem',
+              display: 'flex',
+              flexWrap: 'wrap',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '1rem',
+            }}
+          >
+            <div>
+              <strong style={{ color: 'var(--color-accent-gold)' }}>
+                Payment Linked to Reference {reconciliationInfo.pnr}
+              </strong>
+              <p style={{ fontSize: '0.85rem', color: 'var(--color-text-secondary)', marginTop: '0.25rem' }}>
+                {reconciliationInfo.message}
+              </p>
+            </div>
+            {reconciliationInfo.status === 'refund_required' && (
+              <button
+                type="button"
+                disabled={recoveringRefund}
+                onClick={handleRecoverRefund}
+                className="btn btn-gold btn-sm"
+              >
+                {recoveringRefund ? 'Submitting...' : 'Request Refund Reconciliation'}
+              </button>
+            )}
           </div>
         )}
 
@@ -482,7 +635,7 @@ export default function CheckoutPage() {
                   Contact Information
                 </h4>
                 <p style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary)', marginBottom: '1.25rem' }}>
-                  Your e-ticket and SMS travel alerts will be dispatched here.
+                  Your digital PNR ticket and booking reference will be linked to this contact information.
                 </p>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
@@ -516,6 +669,7 @@ export default function CheckoutPage() {
                     <input
                       type="tel"
                       required
+                      pattern="[6-9][0-9]{9}"
                       value={contactPhone}
                       onChange={(e) => setContactPhone(e.target.value)}
                       placeholder="9876543210"
@@ -551,36 +705,38 @@ export default function CheckoutPage() {
 
                 {/* Mode Selector */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.25rem' }}>
-                  <label
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.75rem',
-                      padding: '0.75rem',
-                      borderRadius: '10px',
-                      background: paymentMode === 'simulation' ? 'rgba(45, 106, 79, 0.2)' : 'var(--color-bg-primary)',
-                      border: '1px solid',
-                      borderColor: paymentMode === 'simulation' ? 'var(--color-accent-light)' : 'var(--color-border)',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <input
-                      type="radio"
-                      name="paymentMode"
-                      value="simulation"
-                      checked={paymentMode === 'simulation'}
-                      onChange={() => setPaymentMode('simulation')}
-                      style={{ accentColor: 'var(--color-accent)' }}
-                    />
-                    <div>
-                      <div style={{ fontSize: '0.85rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                        <Zap size={14} color="var(--color-accent-gold)" /> Instant Test Payment
+                  {paymentCapabilities.simulationEnabled && (
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.75rem',
+                        padding: '0.75rem',
+                        borderRadius: '10px',
+                        background: paymentMode === 'simulation' ? 'rgba(45, 106, 79, 0.2)' : 'var(--color-bg-primary)',
+                        border: '1px solid',
+                        borderColor: paymentMode === 'simulation' ? 'var(--color-accent-light)' : 'var(--color-border)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="radio"
+                        name="paymentMode"
+                        value="simulation"
+                        checked={paymentMode === 'simulation'}
+                        onChange={() => setPaymentMode('simulation')}
+                        style={{ accentColor: 'var(--color-accent)' }}
+                      />
+                      <div>
+                        <div style={{ fontSize: '0.85rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+                          <Zap size={14} color="var(--color-accent-gold)" /> Instant Test Payment
+                        </div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
+                          Local dev/test mode simulation
+                        </div>
                       </div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
-                        Recommended for evaluation walkthrough
-                      </div>
-                    </div>
-                  </label>
+                    </label>
+                  )}
 
                   <label
                     style={{

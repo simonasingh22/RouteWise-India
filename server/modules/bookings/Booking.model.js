@@ -175,10 +175,54 @@ const bookingSchema = new mongoose.Schema(
         default: 'none',
       },
     },
+    lockExpiresAt: {
+      type: Date,
+      default: null,
+    },
+    reconciliation: {
+      status: {
+        type: String,
+        enum: ['none', 'refund_required', 'manual_refund_pending', 'simulated_refunded', 'resolved'],
+        default: 'none',
+      },
+      reason: { type: String, default: '' },
+      failedAt: { type: Date, default: null },
+      resolvedAt: { type: Date, default: null },
+    },
+    foodOrderSync: {
+      status: {
+        type: String,
+        enum: ['none', 'no_orders', 'completed', 'partial_failure', 'failed'],
+        default: 'none',
+      },
+      source: {
+        type: String,
+        enum: ['booking_cancelled', 'trip_cancelled', null],
+        default: null,
+      },
+      totalOrders: { type: Number, default: 0, min: 0 },
+      cancelledCount: { type: Number, default: 0, min: 0 },
+      alreadyTerminalCount: { type: Number, default: 0, min: 0 },
+      failedCount: { type: Number, default: 0, min: 0 },
+      failedOrderIds: {
+        type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'FoodOrder' }],
+        default: [],
+        validate: [
+          (arr) => !Array.isArray(arr) || arr.length <= 50,
+          'failedOrderIds cannot store more than 50 entries',
+        ],
+      },
+      disruptionsRecorded: { type: Number, default: 0, min: 0 },
+      lastAttemptedAt: { type: Date, default: null },
+      lastSucceededAt: { type: Date, default: null },
+      recoveredAt: { type: Date, default: null },
+      lastError: { type: String, trim: true, default: '', maxlength: 300 },
+      durableTrackingSaved: { type: Boolean, default: false },
+    },
     idempotencyKey: {
       type: String,
-      unique: true,
-      sparse: true,
+      trim: true,
+      maxlength: 128,
     },
   },
   {
@@ -189,10 +233,16 @@ const bookingSchema = new mongoose.Schema(
 );
 
 // ─── Indexes ─────────────────────────────────────────────────────
-bookingSchema.index({ pnr: 1 });
 bookingSchema.index({ userId: 1, createdAt: -1 });
 bookingSchema.index({ tripId: 1, bookingStatus: 1 });
 bookingSchema.index({ operatorId: 1, createdAt: -1 });
+bookingSchema.index(
+  { userId: 1, idempotencyKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { idempotencyKey: { $type: 'string' } },
+  }
+);
 
 // ─── Auto-generate PNR ───────────────────────────────────────────
 bookingSchema.pre('save', function () {

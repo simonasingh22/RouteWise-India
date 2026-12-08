@@ -8,6 +8,9 @@ const {
   assertOperatorOwnsBooking,
 } = require('../../utils/operatorAuthorization');
 
+const isSimulationAllowed = (env = process.env) =>
+  env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
+
 const assertCanAccessPayment = async (user, payment, operatorCompanyId) => {
   if (!user?._id) {
     throw new AppError('You are not logged in. Please log in to get access.', 401);
@@ -99,6 +102,19 @@ const fetchRazorpayPayment = async (paymentId, credentials) => {
 };
 
 /**
+ * @desc    Expose non-secret payment gateway capabilities for checkout UI
+ * @route   GET /api/payments/config
+ * @access  Private
+ */
+const getPaymentConfig = asyncHandler(async (req, res) => {
+  const credentials = getRazorpayCredentials();
+  sendSuccess(res, 200, 'Payment capabilities retrieved.', {
+    razorpayEnabled: Boolean(credentials),
+    simulationEnabled: isSimulationAllowed(),
+  });
+});
+
+/**
  * @desc    Create Razorpay Order (Test Mode)
  * @route   POST /api/payments/create-order
  * @access  Private
@@ -111,10 +127,7 @@ const createOrder = asyncHandler(async (req, res, next) => {
     idempotencyKey: suppliedIdempotencyKey,
     gateway: requestedGateway,
   } = req.body;
-  const amountInPaise = toAmountInPaise(amount);
-  if (!amountInPaise) {
-    return next(new AppError('Please provide a valid payment amount.', 400));
-  }
+
   if (typeof currency !== 'string' || currency.toUpperCase() !== 'INR') {
     return next(new AppError('Only INR payments are supported.', 400));
   }
@@ -129,37 +142,56 @@ const createOrder = asyncHandler(async (req, res, next) => {
     return next(new AppError('Idempotency key must be a non-empty string of at most 128 characters.', 400));
   }
 
-  const idempotencyKey = suppliedIdempotencyKey?.trim() || crypto.randomUUID();
   const credentials = getRazorpayCredentials();
   const gateway = requestedGateway || (credentials ? 'razorpay' : 'test_simulation');
   if (gateway === 'razorpay' && !credentials) {
     return next(new AppError('Razorpay test credentials are not configured.', 503));
   }
-  if (gateway === 'test_simulation' && process.env.NODE_ENV === 'production') {
+  if (gateway === 'test_simulation' && !isSimulationAllowed()) {
     return next(new AppError('Payment simulation is disabled in production.', 403));
   }
 
+  let linkedBooking = null;
+  let authoritativeAmount = amount;
   if (bookingId) {
-    const booking = await Booking.findById(bookingId);
-    if (!booking || String(booking.userId) !== String(req.user._id)) {
+    linkedBooking = await Booking.findById(bookingId);
+    if (!linkedBooking || String(linkedBooking.userId) !== String(req.user._id)) {
       return next(new AppError('Booking not found.', 404));
     }
-    if (booking.bookingStatus !== 'pending' || Number(booking.totalAmount) !== amountInPaise / 100) {
+    if (linkedBooking.bookingStatus !== 'pending') {
       return next(new AppError('Payment amount does not match the pending booking.', 400));
     }
+    if (linkedBooking.lockExpiresAt && new Date(linkedBooking.lockExpiresAt) <= new Date()) {
+      return next(new AppError('Seat reservation expired. Please select your seats again.', 409));
+    }
+    if (amount !== undefined && Number(linkedBooking.totalAmount) !== Number(amount)) {
+      return next(new AppError('Payment amount does not match the pending booking.', 400));
+    }
+    authoritativeAmount = linkedBooking.totalAmount;
   }
 
+  const amountInPaise = toAmountInPaise(authoritativeAmount);
+  if (!amountInPaise) {
+    return next(new AppError('Please provide a valid payment amount.', 400));
+  }
+
+  const idempotencyKey = suppliedIdempotencyKey?.trim() || crypto.randomUUID();
   const orderReceipt = makeOrderReceipt(req.user._id, idempotencyKey);
   let existingPayment = await Payment.findOne({ userId: req.user._id, idempotencyKey });
   if (existingPayment) {
     if (
       Number(existingPayment.amount) !== amountInPaise / 100 ||
       existingPayment.currency !== normalizedCurrency ||
-      existingPayment.gateway !== gateway
+      existingPayment.gateway !== gateway ||
+      (bookingId && existingPayment.bookingId && String(existingPayment.bookingId) !== String(bookingId))
     ) {
       return next(new AppError('This idempotency key was already used for a different payment request.', 409));
     }
     if (existingPayment.orderCreationStatus === 'ready' && existingPayment.razorpayOrderId) {
+      if (linkedBooking && !linkedBooking.paymentId) {
+        linkedBooking.paymentId = existingPayment._id;
+        await linkedBooking.save();
+      }
       return sendSuccess(res, 200, 'Existing payment order returned (idempotent).', {
         ...getOrderResult(existingPayment, amountInPaise, gateway === 'razorpay' ? credentials.keyId : null),
       });
@@ -259,6 +291,11 @@ const createOrder = asyncHandler(async (req, res, next) => {
     }
   }
 
+  if (linkedBooking && !linkedBooking.paymentId) {
+    linkedBooking.paymentId = paymentDoc._id;
+    await linkedBooking.save();
+  }
+
   await logAuditAction({
     req,
     action: 'PAYMENT_INITIATED',
@@ -295,7 +332,7 @@ const verifyPayment = asyncHandler(async (req, res, next) => {
 
   // Bind verification to the authenticated user's order before signature or
   // simulation handling. The client flag alone never establishes simulation.
-  let payment = await Payment.findOne({ razorpayOrderId, userId: req.user._id });
+  const payment = await Payment.findOne({ razorpayOrderId, userId: req.user._id });
   if (!payment) {
     return next(new AppError('Payment order was not found for this account.', 404));
   }
@@ -310,7 +347,7 @@ const verifyPayment = asyncHandler(async (req, res, next) => {
     const operatorLinkedBooking = await Booking.findById(payment.bookingId);
     try {
       await assertOperatorOwnsBooking(req.operatorCompanyId, operatorLinkedBooking);
-    } catch (error) {
+    } catch {
       return next(new AppError('Payment order was not found for this account.', 404));
     }
   }
@@ -329,7 +366,7 @@ const verifyPayment = asyncHandler(async (req, res, next) => {
     if (req.user.role === 'operator') {
       try {
         await assertOperatorOwnsBooking(req.operatorCompanyId, requestedBooking);
-      } catch (error) {
+      } catch {
         return next(new AppError('Payment order was not found for this account.', 404));
       }
     }
@@ -356,6 +393,9 @@ const verifyPayment = asyncHandler(async (req, res, next) => {
   }
 
   const isSimulationPayment = payment.gateway === 'test_simulation';
+  if (isSimulationPayment && process.env.NODE_ENV === 'production') {
+    return next(new AppError('Payment simulation is disabled in production.', 403));
+  }
   const credentials = isSimulationPayment ? null : getRazorpayCredentials();
   if (!isSimulationPayment && !credentials) {
     return next(new AppError('Razorpay test credentials are not configured.', 503));
@@ -562,6 +602,7 @@ const getPaymentById = asyncHandler(async (req, res, next) => {
 });
 
 module.exports = {
+  getPaymentConfig,
   createOrder,
   verifyPayment,
   getPaymentById,
