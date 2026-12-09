@@ -1,18 +1,8 @@
 import { Store, Phone, Clock, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { getPartnerOrderability, toIdString } from '../../utils/foodOrderHelpers';
-import { formatLocalDateLabel } from '../../utils/localDate';
+import { formatFoodDateTimeLabel } from '../../utils/foodDateTime';
 
-const formatCutoffLabel = (isoValue) => {
-  if (!isoValue) return 'Unavailable';
-  const d = new Date(isoValue);
-  if (Number.isNaN(d.getTime())) return 'Unavailable';
-  const datePart = formatLocalDateLabel(d.toISOString().slice(0, 10), 'en-IN', {
-    day: 'numeric',
-    month: 'short',
-  });
-  const timePart = d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-  return `${datePart} · ${timePart}`.trim();
-};
+const formatCutoffLabel = (isoValue) => formatFoodDateTimeLabel(isoValue, 'Unavailable');
 
 export default function FoodPartnerCard({
   partner,

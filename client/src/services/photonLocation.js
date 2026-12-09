@@ -131,7 +131,11 @@ export const searchIndianLocations = async (query, { signal, limit = 6 } = {}) =
   }
 
   const controller = new AbortController();
-  const abortTimer = setTimeout(() => controller.abort(), 8000);
+  let timedOut = false;
+  const abortTimer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 8000);
   const forwardAbort = () => controller.abort();
   if (signal) {
     if (signal.aborted) {
@@ -170,6 +174,16 @@ export const searchIndianLocations = async (query, { signal, limit = 6 } = {}) =
     });
 
     return results;
+  } catch (error) {
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    if (timedOut) {
+      const timeoutError = new Error('Location lookup timed out. You can enter a city manually or retry.');
+      timeoutError.name = 'TimeoutError';
+      throw timeoutError;
+    }
+    throw error;
   } finally {
     clearTimeout(abortTimer);
     if (signal) signal.removeEventListener('abort', forwardAbort);

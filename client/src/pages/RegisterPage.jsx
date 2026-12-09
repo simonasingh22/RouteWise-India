@@ -110,7 +110,7 @@ export default function RegisterPage() {
                 color: 'var(--color-text-primary)',
               }}
             >
-              BusBooking
+              RouteWise India
             </span>
           </Link>
           <h2 style={{ fontSize: '1.5rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>

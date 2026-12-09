@@ -86,7 +86,7 @@ export default function LocationAutocomplete({
         });
         setActiveIndex(results.length > 0 ? 0 : -1);
       } catch (err) {
-        if (err?.name === 'AbortError') return;
+        if (controller.signal.aborted) return;
         setSearchState({
           key: queryKey,
           status: 'error',

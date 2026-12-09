@@ -3,14 +3,7 @@ import { Link } from 'react-router-dom';
 import { Utensils, Clock, AlertCircle, RefreshCw, ArrowRight, ShoppingBag } from 'lucide-react';
 import { getPassengerFoodOptions, listMyFoodOrders } from '../../services/foodApi';
 import { getBookingFoodEligibility, isPartnerWindowOpen } from '../../utils/foodOrderHelpers';
-import { formatLocalDateLabel } from '../../utils/localDate';
-
-const formatTimeLabel = (isoValue) => {
-  if (!isoValue) return '';
-  const d = new Date(isoValue);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-};
+import { formatFoodDateTimeLabel } from '../../utils/foodDateTime';
 
 const summarizeOptionsAvailability = (optionsData) => {
   if (!optionsData || optionsData.foodPreorderEnabled === false) {
@@ -216,13 +209,7 @@ export default function BookingFoodSection({ booking }) {
       (!state.loading && state.ordersError)
   );
 
-  const earliestCutoffFormatted = availability.earliestOpenCutoff
-    ? `${formatLocalDateLabel(
-        new Date(availability.earliestOpenCutoff).toISOString().slice(0, 10),
-        'en-IN',
-        { day: 'numeric', month: 'short' }
-      )} ${formatTimeLabel(availability.earliestOpenCutoff)}`.trim()
-    : '';
+  const earliestCutoffFormatted = formatFoodDateTimeLabel(availability.earliestOpenCutoff);
 
   return (
     <section

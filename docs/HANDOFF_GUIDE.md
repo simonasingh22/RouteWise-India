@@ -22,8 +22,8 @@ This handoff prepares the current implementation for owner-side Atlas integratio
 Prerequisites: Node.js 20.19+ or 22.12+, npm 9+, and a locally installed MongoDB for isolated local testing. Use PowerShell from the cloned repository:
 
 ```powershell
-git clone https://github.com/simonasingh22/Bus-Booking-Management-System.git
-Set-Location Bus-Booking-Management-System
+git clone https://github.com/simonasingh22/RouteWise-India.git
+Set-Location RouteWise-India
 Copy-Item server\.env.example server\.env
 Copy-Item client\.env.example client\.env
 Set-Location server

@@ -24,9 +24,18 @@ function FoodCatalogWorkspace({ user, scopeKey }) {
     [scopeKey]
   );
 
+  const [activatedEpoch, setActivatedEpoch] = useState(0);
+
   useEffect(() => {
-    coordinator.activate(scopeKey);
-    return () => coordinator.deactivate();
+    let active = true;
+    const epoch = coordinator.activate(scopeKey);
+    Promise.resolve().then(() => {
+      if (active) setActivatedEpoch(epoch);
+    });
+    return () => {
+      active = false;
+      coordinator.deactivate();
+    };
   }, [coordinator, scopeKey]);
 
   const [activeSection, setActiveSection] = useState('stops'); // 'stops' | 'partners' | 'menu'
@@ -107,7 +116,7 @@ function FoodCatalogWorkspace({ user, scopeKey }) {
           })}
         </div>
 
-        {activeSection === 'stops' && (
+        {activatedEpoch > 0 && activeSection === 'stops' && (
           <FoodStopsManager
             user={user}
             scopeKey={scopeKey}
@@ -116,7 +125,7 @@ function FoodCatalogWorkspace({ user, scopeKey }) {
           />
         )}
 
-        {activeSection === 'partners' && (
+        {activatedEpoch > 0 && activeSection === 'partners' && (
           <FoodPartnersManager
             user={user}
             scopeKey={scopeKey}
@@ -128,7 +137,7 @@ function FoodCatalogWorkspace({ user, scopeKey }) {
           />
         )}
 
-        {activeSection === 'menu' && (
+        {activatedEpoch > 0 && activeSection === 'menu' && (
           <FoodMenuManager
             key={`${scopeKey}:${toIdString(selectedMenuPartner?._id) || 'none'}`}
             user={user}

@@ -7,6 +7,7 @@ import {
   combineLocalTripDateTime,
 } from '../src/utils/localDate.js';
 import { restoreAvailableSeats } from '../src/utils/checkoutIntent.js';
+import { getTripSearchData } from '../src/utils/tripSearchResponse.js';
 
 describe('frontend and API integration helpers', () => {
   it('formats and shifts travel dates using calendar dates', () => {
@@ -39,6 +40,20 @@ describe('frontend and API integration helpers', () => {
     assert.deepEqual(result.seats, [currentSeats[0]]);
     assert.equal(result.unavailableCount, 2);
     assert.equal(result.seats[0].fare, 850);
+  });
+
+  it('reads trip results from the nested API response envelope', () => {
+    const trips = [{ _id: 'trip-1', fares: { seater: 1299 }, availableSeats: 10 }];
+    const pagination = { total: 1, page: 1, limit: 12, pages: 1 };
+    const result = getTripSearchData({
+      data: { success: true, data: { trips, pagination } },
+    });
+
+    assert.deepEqual(result, { trips, pagination });
+    assert.throws(
+      () => getTripSearchData({ data: { success: true, trips } }),
+      /data\.trips/
+    );
   });
 });
 
@@ -139,6 +154,39 @@ describePhoton('photonLocation service', () => {
       () => searchIndianLocations('Jaipur'),
       (err) => err.isRateLimited === true && /rate-limited/i.test(err.message)
     );
+  });
+
+  itPhoton('surfaces the service timeout as a recoverable manual-entry error', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    globalThis.fetch = (_url, { signal }) => new Promise((_, reject) => {
+      signal.addEventListener(
+        'abort',
+        () => reject(new DOMException('Aborted', 'AbortError')),
+        { once: true }
+      );
+    });
+
+    const rejected = strictAssert.rejects(
+      () => searchIndianLocations('Bengaluru'),
+      (error) => error.name === 'TimeoutError' && /manually|retry/i.test(error.message)
+    );
+    t.mock.timers.tick(8000);
+    await rejected;
+  });
+
+  itPhoton('preserves caller cancellation as an abort rather than a timeout', async () => {
+    globalThis.fetch = (_url, { signal }) => new Promise((_, reject) => {
+      signal.addEventListener(
+        'abort',
+        () => reject(new DOMException('Aborted', 'AbortError')),
+        { once: true }
+      );
+    });
+    const request = new AbortController();
+    const result = searchIndianLocations('Bengaluru', { signal: request.signal });
+    request.abort();
+
+    await strictAssert.rejects(result, (error) => error.name === 'AbortError');
   });
 });
 

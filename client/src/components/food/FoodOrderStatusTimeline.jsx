@@ -1,19 +1,8 @@
 import { CheckCircle2, Clock, XCircle, Circle } from 'lucide-react';
 import { buildFoodOrderTimelineData, getFoodOrderStatusMeta } from '../../utils/foodOrderHelpers';
-import { formatLocalDateLabel } from '../../utils/localDate';
+import { formatFoodDateTimeLabel } from '../../utils/foodDateTime';
 
-const formatHistoryTimestamp = (isoValue) => {
-  if (!isoValue) return '';
-  const d = new Date(isoValue);
-  if (Number.isNaN(d.getTime())) return '';
-  const datePart = formatLocalDateLabel(d.toISOString().slice(0, 10), 'en-IN', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-  const timePart = d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-  return `${datePart} · ${timePart}`.trim();
-};
+const formatHistoryTimestamp = (isoValue) => formatFoodDateTimeLabel(isoValue);
 
 export default function FoodOrderStatusTimeline({ order }) {
   if (!order) return null;

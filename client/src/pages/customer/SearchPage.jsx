@@ -17,6 +17,7 @@ import SearchWidget from '../../components/booking/SearchWidget';
 import RouteMap from '../../components/map/LazyRouteMap';
 import api from '../../services/api';
 import { formatLocalDateLabel, shiftLocalDate } from '../../utils/localDate';
+import { getTripSearchData } from '../../utils/tripSearchResponse';
 import {
   SEARCH_LOCATIONS_STORAGE_KEY,
   readStoredPhotonLocations,
@@ -135,8 +136,9 @@ export default function SearchPage() {
 
         const res = await api.get('/trips', { params });
         if (!active) return;
-        setTrips(res.data?.trips || []);
-        setPagination(res.data?.pagination || { total: 0, page: currentPage, limit: 12, pages: 0 });
+        const tripData = getTripSearchData(res);
+        setTrips(tripData.trips);
+        setPagination(tripData.pagination || { total: 0, page: currentPage, limit: 12, pages: 0 });
       } catch (err) {
         if (!active) return;
         setTrips([]);

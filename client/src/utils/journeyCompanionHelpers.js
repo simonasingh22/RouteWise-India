@@ -215,7 +215,7 @@ export const formatIndianDateLabel = (calendarDate) => {
 
 export const formatIndianDateTimeLabel = (timestampMs) => {
   if (typeof timestampMs !== 'number' || !Number.isFinite(timestampMs)) return '';
-  return `${new Intl.DateTimeFormat('en-IN', {
+  const formatted = new Intl.DateTimeFormat('en-IN', {
     timeZone: IST_TIME_ZONE,
     day: 'numeric',
     month: 'short',
@@ -223,7 +223,8 @@ export const formatIndianDateTimeLabel = (timestampMs) => {
     hour: '2-digit',
     minute: '2-digit',
     hour12: true,
-  }).format(new Date(timestampMs))} IST`;
+  }).format(new Date(timestampMs));
+  return `${formatted.replace(/\b(am|pm)\b/gi, (meridiem) => meridiem.toUpperCase())} IST`;
 };
 
 export const computeScheduledDurationMinutes = (departureMs, arrivalMs) => {

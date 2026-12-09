@@ -1,18 +1,9 @@
 import { MapPin, Clock, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { getStopOrderability, toIdString } from '../../utils/foodOrderHelpers';
-import { formatLocalDateLabel } from '../../utils/localDate';
+import { formatFoodDateTimeLabel } from '../../utils/foodDateTime';
 
-const formatStopTimestamp = (isoValue) => {
-  if (!isoValue) return 'Time unavailable';
-  const d = new Date(isoValue);
-  if (Number.isNaN(d.getTime())) return 'Time unavailable';
-  const datePart = formatLocalDateLabel(d.toISOString().slice(0, 10), 'en-IN', {
-    day: 'numeric',
-    month: 'short',
-  });
-  const timePart = d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-  return `${datePart} · ${timePart}`.trim();
-};
+const formatStopTimestamp = (isoValue) =>
+  formatFoodDateTimeLabel(isoValue, 'Time unavailable');
 
 export default function FoodStopSelector({
   stops = [],

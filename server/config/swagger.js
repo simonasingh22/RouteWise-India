@@ -5,9 +5,9 @@ const options = {
   definition: {
     openapi: '3.0.0',
     info: {
-      title: 'Bus Booking Management System API',
+      title: 'RouteWise India API',
       version: '1.0.0',
-      description: 'Complete REST API documentation for the Bus Booking Management System by ALGIONS AI LABS.',
+      description: 'Complete REST API documentation for RouteWise India by ALGIONS AI LABS.',
       contact: {
         name: 'ALGIONS AI LABS',
         email: 'support@algions.com',

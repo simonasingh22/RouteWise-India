@@ -1,7 +1,7 @@
 {
   "name": "busbooking-server",
   "version": "1.0.0",
-  "description": "Bus Booking Management System – Express/Node.js Backend",
+  "description": "RouteWise India – Express/Node.js Backend",
   "main": "server.js",
   "type": "commonjs",
   "scripts": {
@@ -19,7 +19,7 @@
   "author": "ALGIONS AI LABS",
   "license": "MIT",
   "devDependencies": {
-    "nodemon": "^3.1.14"
+    "nodemon": "3.1.11"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -30,10 +30,13 @@
     "express-rate-limit": "^8.7.4",
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^9.12.1",
+    "mongoose": "9.12.2",
     "morgan": "^1.12.1",
     "swagger-jsdoc": "^6.3.0",
     "swagger-ui-express": "^5.0.1",
     "uuid": "^14.0.3"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.1"
   }
 }

@@ -1,6 +1,6 @@
 # 🚌 RouteWise India
 
-A production-ready, full-stack Bus Booking Management System built on the MERN stack (MongoDB, Express, React, Node.js) with JavaScript only.
+A production-ready, full-stack RouteWise India bus booking platform built on the MERN stack (MongoDB, Express, React, Node.js) with JavaScript only.
 
 ---
 
@@ -44,8 +44,8 @@ A production-ready, full-stack Bus Booking Management System built on the MERN s
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/simonasingh22/Bus-Booking-Management-System
-cd busbooking
+git clone https://github.com/simonasingh22/RouteWise-India.git
+cd RouteWise-India
 ```
 
 ### 2. Backend setup
@@ -131,7 +131,7 @@ No provider account, deployment target, production MongoDB connection, or deploy
 ## 📁 Project Structure
 
 ```
-busbooking/
+RouteWise-India/
 ├── server/
 │   ├── config/          # DB, Swagger config
 │   ├── middleware/       # Auth, RBAC, error handler

@@ -84,7 +84,7 @@ export default function HomePage() {
               }}
             >
               <Zap size={14} />
-              <span>ALGIONS AI LABS • Full-Stack Bus Booking Engine</span>
+              <span>RouteWise India • Full-Stack Bus Booking Engine</span>
             </div>
 
             <h1

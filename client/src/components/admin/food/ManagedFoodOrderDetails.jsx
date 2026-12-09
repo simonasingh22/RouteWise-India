@@ -9,6 +9,7 @@ import {
   Utensils,
 } from 'lucide-react';
 import { formatOwnershipBadge } from '../../../utils/foodCatalogController';
+import { formatFoodTripDeparture } from '../../../utils/foodDateTime';
 import { getFoodOrderStatusMeta, toIdString } from '../../../utils/foodOrderHelpers';
 import FoodOrderStatusTimeline from '../../food/FoodOrderStatusTimeline';
 import ManagedFoodOrderActions from './ManagedFoodOrderActions';
@@ -23,22 +24,12 @@ const formatDateTime = (val) => {
   const d = new Date(val);
   if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
     day: '2-digit',
     month: 'short',
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
-  });
-};
-
-const formatDateOnly = (val) => {
-  if (!val) return '';
-  const d = new Date(val);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleDateString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
   });
 };
 
@@ -239,8 +230,11 @@ export default function ManagedFoodOrderDetails({
           <div style={{ color: 'var(--color-text-secondary)', marginTop: '0.2rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
             <Calendar size={12} aria-hidden="true" />
             <span>
-              {tripObj?.departureDate ? formatDateOnly(tripObj.departureDate) : 'Date unavailable'}
-              {tripObj?.departureTime ? ` · ${tripObj.departureTime}` : ''}
+              {formatFoodTripDeparture(
+                tripObj?.departureDate,
+                tripObj?.departureTime,
+                'Date unavailable'
+              )}
             </span>
           </div>
           <div style={{ color: 'var(--color-text-secondary)', marginTop: '0.2rem' }}>

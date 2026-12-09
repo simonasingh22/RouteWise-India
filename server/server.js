@@ -1,5 +1,5 @@
 /**
- * Bus Booking Management System – Express Server
+ * RouteWise India – Express Server
  * ALGIONS AI LABS PRIVATE LIMITED
  */
 
@@ -41,9 +41,6 @@ const app = express();
 if (process.env.NODE_ENV === 'production') {
   app.set('trust proxy', 1);
 }
-
-// ─── Connect to MongoDB ───────────────────────────────────────────
-connectDB();
 
 // ─── Security & Utility Middleware ───────────────────────────────
 const apiHelmet = helmet();
@@ -97,7 +94,7 @@ app.use(
   swaggerUi.serve,
   swaggerUi.setup(swaggerSpec, {
     customCss: '.swagger-ui .topbar { display: none }',
-    customSiteTitle: 'BusBooking API Docs',
+    customSiteTitle: 'RouteWise India API Docs',
   })
 );
 
@@ -116,7 +113,7 @@ app.use(
 app.get('/api/health', (req, res) => {
   res.status(200).json({
     success: true,
-    message: 'Bus Booking API is running',
+    message: 'RouteWise India API is running',
     environment: process.env.NODE_ENV,
     timestamp: new Date().toISOString(),
     version: '1.0.0',
@@ -169,16 +166,30 @@ app.use(errorHandler);
 
 // ─── Start Server ────────────────────────────────────────────────
 const PORT = process.env.PORT || 5000;
-const server = app.listen(PORT, () => {
-  console.log(`\n🚌 Bus Booking Server running in ${process.env.NODE_ENV} mode on port ${PORT}`);
-  console.log(`📚 API Docs: http://localhost:${PORT}/api/docs`);
-  console.log(`💚 Health:   http://localhost:${PORT}/api/health\n`);
-});
+const startServer = async () => {
+  await connectDB();
+  const server = app.listen(PORT, () => {
+    console.log(`\n🚌 RouteWise India server running in ${process.env.NODE_ENV} mode on port ${PORT}`);
+    console.log(`📚 API Docs: http://localhost:${PORT}/api/docs`);
+    console.log(`💚 Health:   http://localhost:${PORT}/api/health\n`);
+  });
 
-// ─── Handle unhandled promise rejections ─────────────────────────
-process.on('unhandledRejection', (err) => {
-  console.error(`❌ Unhandled Rejection (${err?.name || 'Error'}).`);
-  server.close(() => process.exit(1));
-});
+  return server;
+};
 
-module.exports = app; // Export for testing
+if (require.main === module) {
+  startServer()
+    .then((server) => {
+      process.on('unhandledRejection', (err) => {
+        console.error(`❌ Unhandled Rejection (${err?.name || 'Error'}).`);
+        server.close(() => process.exit(1));
+      });
+    })
+    .catch((error) => {
+      console.error(`❌ Server startup failed (${error?.name || 'Error'}).`);
+      process.exitCode = 1;
+    });
+}
+
+module.exports = app;
+module.exports.startServer = startServer;

@@ -33,24 +33,13 @@ import {
 import { createManagementAsyncCoordinator } from '../../utils/foodManagementController';
 import { executeFoodOrderCancellation } from '../../utils/foodSubmissionController';
 import { restoreDialogFocus, trapDialogFocusOnKeyDown } from '../../utils/foodCatalogController';
-import { formatLocalDateLabel } from '../../utils/localDate';
+import { formatFoodDateTimeLabel } from '../../utils/foodDateTime';
 
 const CUTOFF_CLOCK_INTERVAL_MS = 15000;
 const ORDER_READ_CHANNEL = 'passenger-food-order';
 const CANCEL_LOCK_KEY = 'passenger-food-order-cancel';
 
-const formatDateTime = (isoValue) => {
-  if (!isoValue) return '';
-  const d = new Date(isoValue);
-  if (Number.isNaN(d.getTime())) return '';
-  const datePart = formatLocalDateLabel(d.toISOString().slice(0, 10), 'en-IN', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-  const timePart = d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-  return `${datePart} · ${timePart}`.trim();
-};
+const formatDateTime = (isoValue) => formatFoodDateTimeLabel(isoValue);
 
 export default function FoodOrderDetailsPage() {
   const { orderId } = useParams();

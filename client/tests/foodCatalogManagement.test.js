@@ -556,5 +556,37 @@ describe('Phase 2B.7.3 Admin/Operator Food Catalog Management', () => {
       assert.ok(navSrc.includes("'/admin/food/catalog'"));
       assert.match(landingSrc, /Open Food Catalog/);
     });
+
+    it('gates FoodCatalogPage child mounts on coordinator activation and redirects operators to /admin', async () => {
+      const catalogPageSrc = await fs.readFile(
+        path.join(CLIENT_SRC_DIR, 'pages/admin/FoodCatalogPage.jsx'),
+        'utf8'
+      );
+      const loginPageSrc = await fs.readFile(
+        path.join(CLIENT_SRC_DIR, 'pages/LoginPage.jsx'),
+        'utf8'
+      );
+      const appSrc = await fs.readFile(path.join(CLIENT_SRC_DIR, 'App.jsx'), 'utf8');
+
+      assert.match(catalogPageSrc, /setActivatedEpoch\(epoch\)/);
+      assert.match(catalogPageSrc, /activatedEpoch > 0 && activeSection === 'stops'/);
+      assert.doesNotMatch(loginPageSrc, /navigate\('\/admin\/trips'\)/);
+      assert.match(loginPageSrc, /res\.user\.role === 'operator'[\s\S]*?navigate\('\/admin'\)/);
+      assert.match(
+        appSrc,
+        /path="\/admin"[\s\S]*?<ProtectedRoute allowedRoles=\{\['admin', 'operator'\]\}>/
+      );
+
+      const annotated = annotateRoutesForUser(
+        [
+          { _id: ROUTE_A, sourceCity: 'Bengaluru', destinationCity: 'Hyderabad' },
+          { _id: ROUTE_B, sourceCity: 'Pune', destinationCity: 'Mumbai' },
+        ],
+        OP_A_USER,
+        [{ _id: 'trip1', routeId: { _id: ROUTE_A } }]
+      );
+      assert.equal(annotated[0].operatorAuthorized, true);
+      assert.equal(annotated[1].operatorAuthorized, false);
+    });
   });
 });

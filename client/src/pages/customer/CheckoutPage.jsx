@@ -315,7 +315,7 @@ export default function CheckoutPage() {
           key: razorpayKey,
           amount: orderData.amount,
           currency: 'INR',
-          name: checkoutData.trip.operatorId?.name || 'BusBooking System',
+          name: checkoutData.trip.operatorId?.name || 'RouteWise India',
           description: `Bus Booking - ${checkoutData.trip.routeId?.sourceCity} to ${checkoutData.trip.routeId?.destinationCity}`,
           order_id: orderId,
           handler: async function (response) {

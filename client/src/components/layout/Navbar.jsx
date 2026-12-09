@@ -71,7 +71,7 @@ export default function Navbar() {
                 letterSpacing: '-0.02em',
               }}
             >
-              BusBooking
+              RouteWise India
             </span>
           </div>
         </Link>

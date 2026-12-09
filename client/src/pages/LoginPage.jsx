@@ -27,7 +27,7 @@ export default function LoginPage() {
         if (res.user.role === 'admin') {
           navigate('/admin');
         } else if (res.user.role === 'operator') {
-          navigate('/admin/trips'); // Operator view
+          navigate('/admin');
         } else {
           navigate(from === '/login' ? '/' : from);
         }
@@ -110,7 +110,7 @@ export default function LoginPage() {
                 color: 'var(--color-text-primary)',
               }}
             >
-              BusBooking
+              RouteWise India
             </span>
           </Link>
           <h2 style={{ fontSize: '1.5rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>

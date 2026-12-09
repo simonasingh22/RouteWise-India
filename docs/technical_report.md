@@ -1,4 +1,4 @@
-# 📘 Bus Booking Management System – Technical Report
+# 📘 RouteWise India – Technical Report
 
 **ALGIONS AI LABS PRIVATE LIMITED – Advanced Individual Project Assessment**  
 **Role:** Full-Stack Web Development  
@@ -9,7 +9,7 @@
 
 ## 1. Executive Summary
 
-This report outlines the technical design, architectural patterns, concurrency mechanisms, and data integrity guarantees implemented in the **Bus Booking Management System**. The application is designed as a maintainable, high-performance modular monolith that fulfills all business rules and acceptance criteria specified in the assessment brief, specifically:
+This report outlines the technical design, architectural patterns, concurrency mechanisms, and data integrity guarantees implemented in **RouteWise India**. The application is designed as a maintainable, high-performance modular monolith that fulfills all business rules and acceptance criteria specified in the assessment brief, specifically:
 1. A passenger can search valid trips and book available seats.
 2. Two users cannot confirm the same seat on one trip (guaranteed by compound unique database indexes and atomic locking).
 3. Every booking generates a unique PNR (`BUS-YYYYMMDD-XXXXXXXX`) with accurate passenger, route, date, and seat manifests.

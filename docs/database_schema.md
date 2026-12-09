@@ -1,6 +1,6 @@
 # 📊 Database Design & Entity Relationship (ER) Documentation
 
-**ALGIONS AI LABS PRIVATE LIMITED – Bus Booking Management System**  
+**RouteWise India – ALGIONS AI LABS PRIVATE LIMITED**
 **Phase 2: Database Design & Schemas**
 
 ---

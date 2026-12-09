@@ -8,6 +8,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { formatOwnershipBadge } from '../../../utils/foodCatalogController';
+import { formatFoodTripDeparture } from '../../../utils/foodDateTime';
 import { getFoodOrderStatusMeta, toIdString } from '../../../utils/foodOrderHelpers';
 
 const formatINR = (amount) => {
@@ -20,6 +21,7 @@ const formatDateTimeShort = (val) => {
   const d = new Date(val);
   if (Number.isNaN(d.getTime())) return '--';
   return d.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
     day: '2-digit',
     month: 'short',
     hour: '2-digit',
@@ -177,10 +179,10 @@ export default function ManagedFoodOrdersList({
                     <span>
                       {totalUnits} item{totalUnits === 1 ? '' : 's'}
                     </span>
-                    {tripObj?.departureTime && (
+                    {(tripObj?.departureDate || tripObj?.departureTime) && (
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
                         <Calendar size={12} aria-hidden="true" />
-                        {formatDateTimeShort(tripObj.departureDate)} · {tripObj.departureTime}
+                        {formatFoodTripDeparture(tripObj.departureDate, tripObj.departureTime)}
                       </span>
                     )}
                     {order.createdAt && <span>Placed {formatDateTimeShort(order.createdAt)}</span>}

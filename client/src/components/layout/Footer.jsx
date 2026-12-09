@@ -45,7 +45,7 @@ export default function Footer() {
                   color: 'var(--color-text-primary)',
                 }}
               >
-                BusBooking
+                RouteWise India
               </span>
             </div>
             <p style={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)', lineHeight: 1.6 }}>
